@@ -230,7 +230,8 @@ If the evidence says the *plan* is the problem rather than your willpower (wrong
 
 ![Life map](docs/assets/life-map.png)
 
-- **Sessions** lists every conversation. Hover over one to delete its transcript; your life map and plans are kept.
+- **Delete a session** you started and don't want, such as an unfinished interview or a re-plan you abandoned: click the **🗑** at the top of the session, hover over it in the sidebar and click its **🗑**, or use the **Sessions** page. Only the conversation goes. Anything the coach already saved stays: what you told it (in your life map), adopted plans, lessons and if-then plans. A proposed plan you never adopted goes with the session. While the coach is still replying, wait for the reply to finish first.
+- **Sessions** lists every conversation, with where each one stands.
 
 ---
 
@@ -295,7 +296,7 @@ The sidebar hides itself in narrow windows; **Ctrl+B** brings it back, and LifeH
 **Backups and deleting:**
 - **Back up:** copy the data folder.
 - **Start fresh:** quit LifeHarness and delete the data folder.
-- **Delete one conversation:** use the Sessions page.
+- **Delete one conversation:** the 🗑 on the session, in the sidebar, or on the Sessions page.
 
 ---
 
