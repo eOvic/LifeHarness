@@ -1,8 +1,10 @@
 "use client";
 import { ArrowUp, Check, PanelRight, X } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Connections from "@/components/Connections";
+import { DeleteSessionButton } from "@/components/DeleteSession";
 import LifeMap from "@/components/LifeMap";
 import Markdown from "@/components/Markdown";
 import PageHeader from "@/components/PageHeader";
@@ -23,6 +25,7 @@ const PHASE_LABEL = { intake: "Interview", plan: "Plan", review: "Review" } as c
 export default function SessionPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const [chat, setChat] = useState<ChatView | null>(null);
+  const router = useRouter();
   const [life, setLife] = useState<ProfileState | null>(null);
   const [live, setLive] = useState<{ text: string; status: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -198,7 +201,15 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
             ) : (
               <span className="lh-label">{PHASE_LABEL[chat.phase]}</span>
             )}
-            <IconButton onClick={() => setPanel((p) => !p)} active={panel} title="Life map & plan panel" className="ml-2">
+            <DeleteSessionButton
+              chat={{ id: chat.id, kind: chat.kind, phase: chat.phase, proposal: chat.proposal ? (chat.proposal.adoptedVersion ? "adopted" : "proposed") : "none", adoptedVersion: chat.proposal?.adoptedVersion }}
+              onDeleted={() => {
+                refreshSidebar();
+                router.push("/sessions");
+              }}
+              className="ml-2"
+            />
+            <IconButton onClick={() => setPanel((p) => !p)} active={panel} title="Life map & plan panel">
               <PanelRight />
             </IconButton>
           </>

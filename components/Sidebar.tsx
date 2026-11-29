@@ -7,6 +7,7 @@ import { getJson, postJson } from "@/lib/api";
 import { fmt, fmtDuration } from "@/src/core/time";
 import { CATEGORIES, type ScheduledBlock, type WeekSchedule } from "@/src/core/types";
 import type { ChatSummary } from "@/src/server/store";
+import { DeleteSessionButton } from "./DeleteSession";
 import LogoMark from "./LogoMark";
 import { cx, IconButton, Label } from "./ui";
 
@@ -25,7 +26,8 @@ function ago(iso: string): string {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
-function status(c: ChatSummary): string {
+/** Where a session stands, in a few words (sidebar and Sessions page). */
+export function status(c: ChatSummary): string {
   if (c.proposal === "adopted") return `Plan v${c.adoptedVersion} adopted`;
   if (c.waiting) return c.phase === "intake" ? `Interview · your turn (${c.questions})` : "Your turn";
   if (c.proposal === "proposed") return "Plan ready to adopt";
@@ -34,6 +36,7 @@ function status(c: ChatSummary): string {
 
 export default function Sidebar({ onToggle, mac }: { onToggle: () => void; mac: boolean }) {
   const path = usePathname();
+  const router = useRouter();
   const [chats, setChats] = useState<ChatSummary[]>([]);
   useEffect(() => {
     const load = () => getJson<ChatSummary[]>("/api/chats").then(setChats).catch(() => {});
@@ -85,11 +88,19 @@ export default function Sidebar({ onToggle, mac }: { onToggle: () => void; mac: 
         {chats.map((c) => {
           const active = path === `/session/${c.id}`;
           return (
-            <Link key={c.id} href={`/session/${c.id}`} className={cx("block rounded-lg px-3 py-2 transition", active ? "bg-selected" : "hover:bg-hover")}>
-              <div className="flex items-center gap-2">
+            <Link key={c.id} href={`/session/${c.id}`} className={cx("group relative block rounded-lg px-3 py-2 transition", active ? "bg-selected" : "hover:bg-hover")}>
+              <div className="flex items-center gap-2 pr-6">
                 {c.waiting && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" title="Waiting for you" />}
                 <span className="truncate text-[14px] text-ink">{c.title}</span>
               </div>
+              <DeleteSessionButton
+                chat={c}
+                onDeleted={() => {
+                  setChats((all) => all.filter((x) => x.id !== c.id));
+                  if (active) router.push("/sessions");
+                }}
+                className="absolute right-1 top-1/2 h-7 w-7 -translate-y-1/2 opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+              />
               <div className="lh-mono mt-0.5 truncate text-[11px] text-muted">
                 {status(c)} · {ago(c.updatedAt)}
               </div>

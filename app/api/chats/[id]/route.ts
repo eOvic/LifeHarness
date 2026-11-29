@@ -14,7 +14,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  if (isBusy(id)) return Response.json({ error: "Busy" }, { status: 409 });
+  // A turn in progress would save the chat again when it ends: wait for it.
+  if (isBusy(id)) return Response.json({ error: "The coach is still replying in this session. Wait for the reply to finish, then delete it." }, { status: 409 });
+  if (!getChat(id)) return Response.json({ error: "Not found" }, { status: 404 });
   deleteChat(id);
   return Response.json({ ok: true });
 }
