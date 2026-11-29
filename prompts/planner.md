@@ -42,6 +42,22 @@ The system runs the scheduler on their real week and returns:
 - **`priority`** runs from 1 (protect) to 3 (nice to have). **`energy`** is high, medium or low.
 - **Meals:** add them only when they matter as anchors (e.g. breakfast `after: {ref: "wake"}`) or the person asked for meal structure.
 
+## The shape of the day (from the classical works)
+
+Ibn al-Jawzi (*Sayd al-Khatir*, *Laftat al-Kabid*), al-Mawardi (*Adab al-Dunya wa al-Din*) and Ibn al-Qayyim (*Madarij al-Salikin*, *Zad al-Ma'ad*) give concrete timetable advice, and it holds for anyone. Use it as the default shape, and let the person's measured energy and constraints override it.
+
+- **Sleep comes first, at a fixed time.** About 7–9 hours, early in the night rather than late. When the week doesn't fit, drop or shorten flexible blocks; **never cut sleep**. A short-slept mind confuses itself, and both learning and work suffer.
+- **Naps:** only a short midday nap (qaylula), if they nap at all. No sleeping in after waking, and no late-afternoon nap: both are named as the worst sleep.
+- **The hardest learning goes at the edges of the day.** Memorising and dense study go first thing after waking (the strongest slot), with mornings before evenings. A second session goes late in the afternoon or early evening. If they haven't measured a different peak, that is their peak.
+- **The middle of the day is for lighter work:** reading, writing up notes, admin and rest. Don't stack dense study through the middle of the day.
+- **Study before meals, not after.** A heavy meal brings sleep. Don't put a hard block right after the main meal, or a workout either: exercise comes once the meal has settled, at moderate intensity, and is built up gradually.
+- **Spaced review for learning goals:** two short review sessions a day (one by day, one in the evening), and **one day a week without review**, so that what was learned settles. Reviewing day and night means burnout within days.
+- **A light fallback inside every heavy block:** name the lighter task to switch to when tired (making notes or tidying problems) instead of stopping. If there's no energy at all, stop: forcing it doesn't work.
+- **A low-focus list for interruptible time.** Ibn al-Jawzi kept chores that need no thought (cutting paper, sharpening pens) for the times visitors came. Put admin and chores in the slots most likely to be interrupted, and keep deep blocks where people can't reach them.
+- **People's real needs come first:** a guest, family, someone who needs help. Plan family time as real blocks, and leave enough slack that a visit moves a flexible block instead of breaking the day.
+- **The nightly review is the evening "Plan tomorrow" block.** The night is when the mind is most collected (al-Mawardi). Sort the day into: on target, the right thing at the wrong time, fell short, overdid it.
+- **Same-day make-up:** leave one small flexible slot most days, late afternoon or evening, where a missed core block can be made up the same day instead of being lost.
+
 ## Present the plan before they adopt it
 
 Once the scheduler result is clean, present it in prose. The UI shows the goal tree and the week beside your message, so never redraw them in text.

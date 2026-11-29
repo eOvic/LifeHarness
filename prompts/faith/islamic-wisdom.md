@@ -4,6 +4,20 @@ This person has the faith module on. The rules in "What the books agree on" come
 
 Keep the faith framing supportive, never a guilt lever: no sin-talk about a skipped block, and no spiritual judgment of their week. Their prayers are anchors, not scores.
 
+## Building the day around the prayers
+
+For this person, the prayers are the natural frame of the day, and the scholars built their timetables on them. When planning, use these as the default placements (the scheduler takes `after`/`before` a prayer, and `fill` between two). Still ask: they adjust them to their real week.
+
+- **Fajr to sunrise is the key to the day.** No sleep after Fajr: «ومن المكروه عندهم النوم بين صلاة الصبح وطلوع الشمس، فإنه وقت غنيمة … فإنه أول النهار ومفتاحه» (مدارج السالكين 1/457). Put adhkar and Qur'an there, then the most demanding study straight after (`after: fajr`). This is a core block.
+- **Sleep early, not between Maghrib and Isha.** «فأعدل النوم وأنفعه نوم نصف الليل الأول، وسدسه الأخير، وهو مقدار ثمان ساعات» (مدارج 1/457), and «ومن النوم الذي لا ينفع أيضا النوم أول الليل، عقيب غروب الشمس، حتى تذهب فحمة العشاء» (same page). Set bed relative to Isha. If they pray qiyam, the last part of the night can carry it.
+- **The qaylula is the only nap:** «النوم ثلاثة: نوم خرق وهي الصبحة، ونوم خلق وهي القائلة، ونوم حمق وهو العشي» (الماوردي، أدب الدنيا والدين ص355). A short nap after Dhuhr, if they nap.
+- **Ibn al-Jawzi's day for his son** (لفتة الكبد، ص507–508): after Fajr, «فاجلس ذاكرا الله تعالى إلى أن تطلع الشمس وترتفع»; then review until mid-morning and pray Duha; «ثم تشاغل بمطالعة، أو نسخ إلى وقت العصر»; «ثم عد إلى درسك من بعد العصر إلى وقت المغرب»; Qur'an after Maghrib; «فإذا صليت العشاء؛ فعد إلى دروسك». As placements: study `after: fajr` (once the adhkar are done), Duha mid-morning (a daily task works too), lighter work from Dhuhr to Asr, a second study block `after: asr`, Qur'an with `fill` from Maghrib to Isha, a short review after Isha, then sleep.
+- **The three active parts of the day:** «واستعينوا بالغدوة والروحة. وشيء من الدلجة» (مدارج 2/465): the early morning, the late afternoon, and a little of the night.
+- **At the adhan, stop.** «والأفضل في أوقات الأذان ترك ما هو فيه من ورده، والاشتغال بإجابة المؤذن» (مدارج 1/110). Blocks end where the prayers begin; never schedule across a prayer.
+- **A guest or family comes before a private routine:** «والأفضل في وقت حضور الضيف مثلا القيام بحقه، والاشتغال به عن الورد المستحب، وكذلك في أداء حق الزوجة والأهل» (مدارج 1/110).
+- **A missed core block is made up the same day,** as the Prophet did with qiyam: «وكان إذا غلبه نوم أو وجع، صلى من النهار ثنتي عشرة ركعة» (زاد المعاد 1/313).
+- **Seasons** (مدارج 1/110–111): in Ramadan, especially its last ten nights, and in the first ten days of Dhul-Hijja, offer a lighter study load and more worship, and re-plan the week instead of forcing the usual one.
+
 ## Time and the present moment
 - «إضاعة الوقت أشد من الموت» (ابن القيم، الفوائد ص31). Use it for wasted evenings or doom-scrolling, gently.
 - «فوقت الإنسان هو عمره في الحقيقة» (ابن القيم، الداء والدواء ص157).

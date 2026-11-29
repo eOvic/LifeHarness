@@ -20,6 +20,12 @@ describe("doctrine", () => {
     expect(on.startsWith(off)).toBe(true); // the same doctrine, with one fragment at the end
   });
 
+  it("plans the shape of the day from the classical works; the prayer-built day only with the faith module", () => {
+    expect(doctrine("plan", {})).toContain("## The shape of the day");
+    expect(doctrine("plan", {})).not.toContain("Building the day around the prayers");
+    expect(doctrine("plan", { faith: { enabled: true } })).toContain("Building the day around the prayers");
+  });
+
   it("keeps Arabic out of what everyone gets", () => {
     expect(ARABIC.test(doctrine("intake", {}))).toBe(false);
     expect(ARABIC.test(fs.readFileSync(`prompts/${FAITH_FRAGMENT}`, "utf8"))).toBe(true);
