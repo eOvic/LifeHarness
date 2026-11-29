@@ -1,4 +1,5 @@
-// System prompt = base doctrine + phase doctrine + shared fragments + live context.
+// System prompt = base doctrine + phase doctrine + shared fragments (+ the faith fragment, only for
+// people with the faith module on) + live context.
 // Static text first (cache-friendly), the person's current state last.
 import fs from "node:fs";
 import path from "node:path";
@@ -25,8 +26,12 @@ function shared(): string[] {
     .map((f) => read(`shared/${f}`));
 }
 
-export function doctrine(phase: Phase): string {
-  return [read("base.md"), read(PHASE_FILE[phase]), ...shared()].join("\n\n---\n\n");
+/** The scholars' own words: only for someone who holds the faith (the faith module is on). */
+export const FAITH_FRAGMENT = "faith/islamic-wisdom.md";
+
+export function doctrine(phase: Phase, profile: Profile = getProfile()): string {
+  const faith = profile.faith?.enabled ? [read(FAITH_FRAGMENT)] : [];
+  return [read("base.md"), read(PHASE_FILE[phase]), ...shared(), ...faith].join("\n\n---\n\n");
 }
 
 function planText(plan: Plan, tz: string): string {
@@ -64,5 +69,6 @@ export function liveContext(rec: ChatRecord, profile: Profile = getProfile()): s
 export const LIVE_CONTEXT_MARKER = "<!-- lifeharness:live-context -->";
 
 export function systemPrompt(rec: ChatRecord): string {
-  return `${doctrine(rec.phase)}\n\n---\n\n${LIVE_CONTEXT_MARKER}\n${liveContext(rec)}`;
+  const profile = getProfile();
+  return `${doctrine(rec.phase, profile)}\n\n---\n\n${LIVE_CONTEXT_MARKER}\n${liveContext(rec, profile)}`;
 }
