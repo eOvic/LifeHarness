@@ -69,6 +69,7 @@ Older versions and release notes are on the [Releases page](https://github.com/e
 **For developers:**
 - [docs/development.md](docs/development.md): building, testing and packaging.
 - [docs/METHODOLOGY.md](docs/METHODOLOGY.md): the coaching method and the research behind it.
+- [docs/sources/](docs/sources/): what the coach takes from books on self-discipline, from *Atomic Habits* to Ibn al-Qayyim, with exact references.
 - [docs/architecture.md](docs/architecture.md): how it works inside.
 - [docs/DESIGN.md](docs/DESIGN.md): the design system.
 - [docs/ROADMAP.md](docs/ROADMAP.md): what's next.

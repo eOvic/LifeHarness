@@ -59,7 +59,7 @@ The browser receives NDJSON events:
 ## The system prompt
 
 The system prompt is assembled from three parts, in this order:
-1. The static doctrine: base + phase file + shared fragments.
+1. The static doctrine: base + phase file + shared fragments (including `30-wisdom.md`, the principles from the books in `docs/research.md`). With the faith module on, `prompts/faith/islamic-wisdom.md` is added as well.
 2. The live context: the date and time, the life map as JSON, the open strands, the adopted plan, and, in a review, the week's tracking report.
 
 ## The scheduler

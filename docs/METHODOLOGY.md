@@ -98,6 +98,10 @@ The person's effort goes into deciding what matters and then doing it. Interview
 - The LLM decides **what** matters: the goals, and the block specs.
 - A **deterministic scheduler** decides **where** each block goes. It never overlaps blocks, never miscounts minutes, and reports what doesn't fit together with the reason. [D]
 
+## 11a. What the books on self-discipline agree on
+
+Modern books on habits and focus, and classical Muslim works on disciplining the self (Ibn al-Qayyim, Ibn Hibban, al-Mawardi, Ibn al-Jawzi), converge on a short list. Plan just below your maximum, because overreach ends in quitting. Steady beats a burst. Rest is part of the plan. Diagnose a miss as "couldn't" or "didn't want to", because they need different fixes. Never miss twice. A half-done block counts. In a lull, keep a minimum week rather than quit. Review your days honestly but kindly. The coach applies this list in every session (`prompts/shared/30-wisdom.md`). For someone with the faith module on, it can also quote the scholars' own words (`prompts/faith/islamic-wisdom.md`). Every quotation there is checked against the source text. [E, see research.md: Books on self-discipline]
+
 ## 12. What this demands of the implementation
 
 | Theory | Implementation |

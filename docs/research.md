@@ -4,6 +4,19 @@ This file records what each source says and **how much of it was actually read**
 
 Sources marked *(prior notes)* come from evidence notes compiled earlier for a personal scheduling system that LifeHarness generalises. The read-status recorded there is carried over unchanged.
 
+## Books on self-discipline (read for the coach, 29 Nov 2026)
+
+The coach's "What the books agree on" section (`prompts/shared/30-wisdom.md`) distils these books. The scholars' own words (`prompts/faith/islamic-wisdom.md`) are added only for someone with the faith module on. The full notes, one principle at a time with its location in the book and a link, are in [`docs/sources/`](sources/).
+
+| Book | Read how | Notes |
+|---|---|---|
+| Ibn al-Qayyim: *al-Fawa'id*, *al-Da' wa al-Dawa'*, *Tariq al-Hijratayn*, *Madarij al-Salikin* | Full Arabic texts from al-Maktaba al-Shamila, searched locally. Every quotation is copied from a fetched page. | [ibn-al-qayyim.md](sources/ibn-al-qayyim.md) |
+| Ibn Hibban: *Rawdat al-'Uqala'*; al-Mawardi: *Adab al-Dunya wa al-Din*; Ibn al-Jawzi: *Sayd al-Khatir* | The same method. A script checked all 74 quoted pieces against their pages: all found word for word. | [ibn-hibban-mawardi-ibn-al-jawzi.md](sources/ibn-hibban-mawardi-ibn-al-jawzi.md) |
+| Clear: *Atomic Habits*; Allen: *Getting Things Done*; Covey: *The 7 Habits*; Oettingen: *Rethinking Positive Thinking* (WOOP), with Gollwitzer's research on if-then plans | Paraphrased from the authors' sites, publisher material and the papers. Not the full books. Chapter numbers should be checked against a copy. | [habits-and-planning.md](sources/habits-and-planning.md) |
+| Newport: *Deep Work*; McKeown: *Essentialism*; Burkeman: *Four Thousand Weeks*, with Leroy (2009) on attention residue and Buehler et al. (1994) on the planning fallacy | The same method. Many links are third-party summaries. | [focus-and-priorities.md](sources/focus-and-priorities.md) |
+
+Some popular sayings were checked and left out because they are not in these books: the "hours of the wise man" attributed to *Rawdat al-'Uqala'*, and «لا بد للسالك من همة تسيره…» attributed to *al-Fawa'id*. The commonly cited effect size for if-then plans (d ≈ 0.65) is used in its corrected form (d ≈ 0.15–0.36). The story about Buffett in *Four Thousand Weeks* is probably apocryphal, so the coach doesn't tell it as fact.
+
 ## Goal setting and planning (read for this project, 18 Nov 2026)
 
 **[G1] Locke & Latham (2002).** Building a practically useful theory of goal setting and task motivation: A 35-year odyssey. *American Psychologist* 57(9):705–717. doi:10.1037//0003-066X.57.9.705. **Full paper read.**

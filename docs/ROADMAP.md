@@ -48,6 +48,7 @@ Next:
 - ~~System notifications~~ at block starts and for the evening "mark today": **done in 0.4.0**, with the tray and start on login.
 - ~~Google Calendar sync~~: **done in 0.5.0**. LifeHarness's own "LifeHarness" calendar, kept in step with the plan, gives reminders on the phone (narrow `calendar.app.created` scope, with your own Google client). Next: marking blocks from the phone.
 - ~~Daily tasks and deadlines~~: **done in 0.7.0**. Untimed tasks ticked on Today (weekly review counts them), and dated deadlines with a countdown, reminders (7, 1, 0 days) and all-day calendar events.
+- ~~A coach grounded in books~~: **done in 0.7.1**. Principles from modern books on habits and focus and from classical Muslim works on the self, with verified quotations from the scholars for people who hold the faith ([sources](sources/)).
 - **Next from a week of real use:** marking from the tray menu, skip reasons with nudges during the week, editing the week directly, a shorter first interview.
 - **Top-bar widget.**
 - ~~Windows build~~ (0.3.x). ~~macOS build~~ (**0.6.0**: a `.dmg` for Apple silicon and one for Intel, signed ad hoc).
