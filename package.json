@@ -1,6 +1,6 @@
 {
   "name": "lifeharness",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "license": "AGPL-3.0-only",
   "private": true,
   "description": "An agent harness for self-development: an AI interview turns what you want from life into a week you can actually live.",
@@ -21,8 +21,8 @@
     "qa:desktop": "tsx scripts/qa-desktop.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "1.5.2",
-    "@earendil-works/pi-coding-agent": "1.5.2",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "adhan": "^4.4.6",
     "lucide-react": "^1.75.0",
@@ -33,6 +33,7 @@
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@electron/fuses": "1.8.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^22",
     "@types/react": "^19",
@@ -54,5 +55,9 @@
   },
   "bugs": {
     "url": "https://github.com/eOvic/LifeHarness/issues"
+  },
+  "overrides": {
+    "semver@^7": "^7.8.6",
+    "minimatch@^11": "^11.0.19"
   }
 }
