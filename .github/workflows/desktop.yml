@@ -17,6 +17,8 @@ on:
   push:
     tags: ["v*"]
 
+# Actions are pinned to exact commits (a moved tag can't change what runs here); Dependabot or a
+# manual check updates them.
 permissions:
   contents: read
 
@@ -32,7 +34,7 @@ jobs:
           - { name: macOS, os: macos-latest }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Tests and builds never touch real data or credentials: scratch folders in the runner's temp.
       # (A job's env can't use the runner context, so every later step gets them from here.)
@@ -42,7 +44,7 @@ jobs:
           echo "LIFEHARNESS_DATA_DIR=$RUNNER_TEMP/lh-data" >> "$GITHUB_ENV"
           echo "LIFEHARNESS_AUTH_FILE=$RUNNER_TEMP/lh-auth/auth.json" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
@@ -80,7 +82,7 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: LifeHarness-${{ matrix.name }}
           path: |
@@ -99,7 +101,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: installers
           merge-multiple: true

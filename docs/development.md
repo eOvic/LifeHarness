@@ -6,7 +6,7 @@ Next.js 16 (React 19, Tailwind 4) with an Electron desktop shell. The AI runs th
 
 ```bash
 npm install
-npm run dev           # the web app at http://127.0.0.1:3210 (loopback only; data in ./data)
+npm run dev           # the web app: open the printed http://127.0.0.1:3210/?key=… (loopback only; data in ./data)
 npm run desktop       # the same app inside the desktop shell (starts next dev if needed)
 ```
 
@@ -30,6 +30,8 @@ npm run qa:desktop -- --data /tmp/demo        # drives the packaged app at 1440/
 npx tsx scripts/qa-connections.ts --exe dist-desktop/linux-unpacked/lifeharness   # every connect path; nothing is saved
 npx tsx scripts/qa-reminders.ts --exe dist-desktop/linux-unpacked/lifeharness --data /tmp/demo   # a reminder shown on time, click, tray, start at login (~2 min)
 npx tsx scripts/qa-focus.ts --exe dist-desktop/linux-unpacked/lifeharness --data /tmp/demo       # tray menu, start focus from it, "time's up" buttons mark the block (~1 min)
+# The installed app's debugging fuse is off, and Playwright needs it: run the QA scripts on a copy
+# with only that fuse on (never ship it):  node scripts/qa-unfused.mjs  then  --exe /dev/shm/lh-qa-app/lifeharness
 npx tsx scripts/readme-shots.ts               # regenerates docs/assets from demo data (needs a desktop build)
 ```
 
@@ -37,6 +39,9 @@ Use scratch folders for experiments, so real data and credentials are never touc
 
 ```bash
 LIFEHARNESS_DATA_DIR=$(mktemp -d) LIFEHARNESS_AUTH_FILE=$(mktemp -d)/auth.json npm run dev
+# The dev server needs its key too: it prints it, and writes it to <data>/.web-key (yours only).
+# Scripts send it as the x-lifeharness-secret header (scripts/web-key.ts does this for the QA scripts);
+# or choose it yourself: LIFEHARNESS_API_SECRET=... npm run dev
 ```
 
 ## Build the desktop app

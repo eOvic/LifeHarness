@@ -76,8 +76,10 @@ On any system, in the cloned folder (see above):
 
 ```bash
 npm install
-npm run dev                # then open http://127.0.0.1:3210
+npm run dev                # then open the link it prints: http://127.0.0.1:3210/?key=…
 ```
+
+Open the link printed in the terminal. It carries a key that is new at every start: on the first visit it becomes a cookie and leaves the address bar. Without it, the app answers "Open LifeHarness with its key", so other people using the same computer can't read or change your plan.
 
 In browser mode your data goes to the `data/` folder of the project. There are no reminders: those come from the desktop app.
 

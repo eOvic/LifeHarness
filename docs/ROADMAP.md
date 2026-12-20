@@ -50,6 +50,7 @@ Next:
 - ~~Daily tasks and deadlines~~: **done in 0.7.0**. Untimed tasks ticked on Today (weekly review counts them), and dated deadlines with a countdown, reminders (7, 1, 0 days) and all-day calendar events.
 - ~~A coach grounded in books~~: **done in 0.7.1**. Principles from modern books on habits and focus and from classical Muslim works on the self, with verified quotations from the scholars for people who hold the faith ([sources](sources/)).
 - ~~Marking with less friction, a focus timer, the tray as a control surface, Start fresh~~: **done in 0.8.0**. A catch-up sheet, buttons on notifications, a focus timer that suggests the mark, a live tray menu, an empty week to plan again (undoable), and dated fixed commitments. Ideas from Super Productivity, Tempus and Tomodoro; bug fixes ported from LearnHarness.
+- ~~Security review~~: **done in 0.9.0**. Server and API, desktop shell, AI and Claude Code bridge, build and dependencies: no critical or high findings; every medium fixed (see SECURITY.md). Still to do: run the server as a utilityProcess so the runAsNode fuse can go, asar integrity once tested on a Mac and Windows, and signing in its own CI job.
 - **Next from a week of real use:** marking from the tray menu, skip reasons with nudges during the week, editing the week directly, a shorter first interview.
 - **Top-bar widget.**
 - ~~Windows build~~ (0.3.x). ~~macOS build~~ (**0.6.0**: a `.dmg` for Apple silicon and one for Intel, signed ad hoc).
