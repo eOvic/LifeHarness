@@ -230,6 +230,14 @@ If the evidence says the *plan* is the problem rather than your willpower (wrong
 
 ![Life map](docs/assets/life-map.png)
 
+- **Start fresh** when a lot changed, for example a new term, or exams that are over. Click **Start fresh** on the Week page (or in Settings) and choose what else to clear:
+  - your goals, daily tasks and deadlines;
+  - your fixed commitments;
+  - your ✓ ½ ✗ marks;
+  - or everything you told the coach.
+
+  Your week is empty from today, and past weeks keep the plan they had. Today then offers **Plan my new week**: the coach rebuilds from your life as it is now, reusing what it still knows (values, sleep, lessons). A backup is taken first, and **Undo** on Today puts everything back.
+- **One-off and term-limited commitments.** A fixed commitment can have a first and a last date. An exam is on its date only, and lectures stop at the end of term. Just tell the coach ("exam on 13 December, 16:30–19:30").
 - **Delete a session** you started and don't want, such as an unfinished interview or a re-plan you abandoned: click the **🗑** at the top of the session, hover over it in the sidebar and click its **🗑**, or use the **Sessions** page. Only the conversation goes. Anything the coach already saved stays: what you told it (in your life map), adopted plans, lessons and if-then plans. A proposed plan you never adopted goes with the session. While the coach is still replying, wait for the reply to finish first.
 - **Sessions** lists every conversation, with where each one stands.
 

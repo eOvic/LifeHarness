@@ -6,7 +6,7 @@ import { validateToolCall, type Api, type AssistantMessage, type Message, type M
 import { describeModelError, type ErrorAction } from "./errors";
 import type { StreamFn } from "./llm";
 import { systemPrompt } from "./prompts";
-import { getChat, saveChat, type AskQuestionArgs, type ChatRecord, type QuestionAnswer } from "./store";
+import { currentPlan, getChat, saveChat, type AskQuestionArgs, type ChatRecord, type QuestionAnswer } from "./store";
 import {
   PHASE_TOOLS,
   TOOL_LABELS,
@@ -68,6 +68,10 @@ const START: Record<ChatRecord["kind"], string> = {
   replan: "[[session start: re-plan]] The person wants to change their plan. Find out what changed or isn't working (one question), then revise.",
 };
 
+/** A re-plan after "Start fresh": their week is empty because their life changed. */
+const FRESH_START =
+  "[[session start: re-plan from an empty week]] The person used Start fresh: their current plan is empty because a lot changed (for example a new term, or exams that are over). Don't revise the old plan. Greet them in one sentence, then rebuild from their life as it is now, one question at a time: first what their weeks look like now (fixed commitments, with dates for anything one-off or term-limited), then what they're working on (goals, daily tasks, deadlines). Reuse what the life map still holds (values, sleep, energy, lessons) without asking again, and confirm anything that may be out of date. Then propose a new plan.";
+
 export function formatAnswer(a: QuestionAnswer): string {
   if (a.skipped) return "The person skipped this question.";
   const lines: string[] = [];
@@ -86,7 +90,8 @@ function applyInput(rec: ChatRecord, input: TurnInput) {
   const now = Date.now();
   if (input.type === "start") {
     if (rec.messages.length) throw new TurnError("Session already started", 409);
-    rec.messages.push({ role: "user", content: START[rec.kind], timestamp: now });
+    const fresh = rec.kind === "replan" && currentPlan()?.cleared;
+    rec.messages.push({ role: "user", content: fresh ? FRESH_START : START[rec.kind], timestamp: now });
     return;
   }
   if (input.type === "continue") {

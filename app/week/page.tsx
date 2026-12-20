@@ -3,6 +3,7 @@ import { CalendarArrowDown, ChevronLeft, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import PageHeader from "@/components/PageHeader";
+import { StartFreshButton } from "@/components/StartFresh";
 import { Button, IconButton, Label, Spinner } from "@/components/ui";
 import WeekGrid, { Legend, tint } from "@/components/WeekGrid";
 import { getJson } from "@/lib/api";
@@ -43,7 +44,7 @@ export default function WeekPage() {
     <>
       <PageHeader
         title={`Week of ${title}`}
-        meta={`${plan ? `plan v${plan.version}` : "anchors only"} · ${week.tz} · ${week.stats.freePct}% free`}
+        meta={`${plan && !plan.cleared ? `plan v${plan.version}` : plan?.cleared ? "empty: started fresh" : "anchors only"} · ${week.tz} · ${week.stats.freePct}% free`}
         right={
           <>
             <IconButton onClick={() => load(addDays(week.start, -7))} title="Previous week">
@@ -57,6 +58,7 @@ export default function WeekPage() {
             <IconButton onClick={() => load(addDays(week.start, 7))} title="Next week">
               <ChevronRight />
             </IconButton>
+            {plan && !plan.cleared && <StartFreshButton className="ml-1" />}
             <a href="/api/calendar" title="8 weeks as an .ics file: import into Google, Apple or Outlook Calendar">
               <Button size="sm" variant="secondary" className="ml-1">
                 <CalendarArrowDown className="h-3.5 w-3.5" /> Export .ics

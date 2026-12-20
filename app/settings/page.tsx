@@ -1,4 +1,5 @@
 "use client";
+import { StartFreshButton } from "@/components/StartFresh";
 import { Check, ExternalLink, FolderOpen } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAppearance } from "@/components/appearance";
@@ -231,6 +232,16 @@ export default function SettingsPage() {
           {info && <Reminders info={info} faith={!!profile?.faith?.enabled} shell={shell} save={saveShell} />}
 
           {info && <GoogleCalendar />}
+
+          {info && (
+            <section>
+              <Label>Start fresh</Label>
+              <div className="mt-3 flex items-start justify-between gap-4 text-[14px] leading-relaxed">
+                <p className="text-muted">When a lot changed (a new term, the exams are over), clear your week and plan it again from empty. You choose what else to clear; you can undo.</p>
+                <StartFreshButton />
+              </div>
+            </section>
+          )}
 
           {info && (
             <section>

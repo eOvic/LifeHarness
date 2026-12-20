@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import PageHeader from "@/components/PageHeader";
+import { FreshBanner } from "@/components/StartFresh";
 import { DailyTasks, Deadlines, newId } from "@/components/TasksAndDeadlines";
 import { refreshSidebar } from "@/components/Shell";
 import { Button, cx, Empty, IconButton, Label, Spinner } from "@/components/ui";
@@ -171,6 +172,11 @@ export default function Today() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[860px] px-6 pb-12 pt-6">
+          {plan?.cleared && (
+            <div className="mb-4">
+              <FreshBanner interview={!!profile && !profile.values?.length && !profile.vision} />
+            </div>
+          )}
           {isToday && (
             <div className="grid gap-3 sm:grid-cols-2">
               <NowCard label="Now" block={current} goals={goals} nowMin={week.nowMin} />

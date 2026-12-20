@@ -1,15 +1,21 @@
 // Deleting a session: only the conversation goes, never while the coach is still replying in it
 // (the turn would save it again when it ends).
 import fs from "node:fs";
+// Before any import: the store reads LIFEHARNESS_DATA_DIR when it loads.
+vi.hoisted(() => {
+  const { mkdtempSync } = require("node:fs") as typeof import("node:fs");
+  const { join } = require("node:path") as typeof import("node:path");
+  const { tmpdir } = require("node:os") as typeof import("node:os");
+  process.env.LIFEHARNESS_DATA_DIR = mkdtempSync(join(tmpdir(), "lh-sessions-"));
+});
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { DELETE } from "@/app/api/chats/[id]/route";
 import { deleteQuestion } from "@/components/DeleteSession";
 import { mergeProfile } from "@/src/core/profile";
 import { getChat, getProfile, listChats, newChat, saveProfile } from "@/src/server/store";
 
-process.env.LIFEHARNESS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "lh-sessions-"));
 afterAll(() => fs.rmSync(process.env.LIFEHARNESS_DATA_DIR!, { recursive: true, force: true }));
 
 const del = (id: string) => DELETE(new Request(`http://x/api/chats/${id}`, { method: "DELETE" }), { params: Promise.resolve({ id }) });
