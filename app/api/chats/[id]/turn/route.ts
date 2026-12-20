@@ -5,15 +5,17 @@ import { billingOf, defaultStream, displayProviderName, NoModelError, resolveMod
 import { getSettings } from "@/src/server/store";
 
 export const runtime = "nodejs";
+import { clampDeep } from "@/src/core/limits";
+
 export const dynamic = "force-dynamic";
 export const maxDuration = 600;
 
 function parseInput(body: unknown): TurnInput | null {
   const b = body as Record<string, unknown>;
   if (b?.type === "start" || b?.type === "continue") return { type: b.type };
-  if (b?.type === "message" && typeof b.text === "string") return { type: "message", text: b.text };
-  if (b?.type === "answer" && typeof b.toolCallId === "string" && b.answer && typeof b.answer === "object") {
-    return { type: "answer", toolCallId: b.toolCallId, answer: b.answer as never };
+  if (b?.type === "message" && typeof b.text === "string" && b.text.length <= 20_000) return { type: "message", text: b.text };
+  if (b?.type === "answer" && typeof b.toolCallId === "string" && b.toolCallId.length <= 200 && b.answer && typeof b.answer === "object") {
+    return { type: "answer", toolCallId: b.toolCallId, answer: clampDeep(b.answer) as never };
   }
   return null;
 }

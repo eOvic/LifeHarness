@@ -56,8 +56,12 @@ export function sweepClaudeRuns(o: { root?: string; tmp?: string; now?: number }
   const tmp = o.tmp ?? os.tmpdir();
   const now = o.now ?? Date.now();
   let removed = 0;
+  const uid = typeof process.getuid === "function" ? process.getuid() : null;
   const remove = (p: string) => {
     try {
+      // Only a real folder owned by this user: never a link, never someone else's (/tmp is shared).
+      const st = fs.lstatSync(/*turbopackIgnore: true*/ p);
+      if (!st.isDirectory() || st.isSymbolicLink() || (uid !== null && st.uid !== uid)) return;
       fs.rmSync(/*turbopackIgnore: true*/ p, { recursive: true, force: true });
       removed++;
     } catch {

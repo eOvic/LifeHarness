@@ -334,7 +334,7 @@ export async function syncOnce(want = desiredEvents()): Promise<{ events: number
   for (const [id, { key }] of have) {
     const date = key.slice(0, 10);
     if (wanted.has(id) || date < want.from || date >= want.to) continue;
-    const r = await api("DELETE", `/calendars/${cal}/events/${id}`);
+    const r = await api("DELETE", `/calendars/${cal}/events/${encodeURIComponent(id)}`);
     if (![200, 204, 404, 410].includes(r.status)) throw apiError(r);
     changed++;
   }

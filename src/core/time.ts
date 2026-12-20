@@ -66,9 +66,26 @@ export function systemTimezone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
+const zoneOk = new Map<string, boolean>();
+/** A real IANA time zone this runtime knows ("Europe/Paris"), not "GMT+3" or a typo. */
+export function isTimeZone(tz: unknown): tz is string {
+  if (typeof tz !== "string" || !tz || tz.length > 64) return false;
+  let ok = zoneOk.get(tz);
+  if (ok === undefined) {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: tz });
+      ok = true;
+    } catch {
+      ok = false;
+    }
+    zoneOk.set(tz, ok);
+  }
+  return ok;
+}
+
 function zonedParts(instant: Date, tz: string) {
   const f = new Intl.DateTimeFormat("en-CA", {
-    timeZone: tz,
+    timeZone: isTimeZone(tz) ? tz : "UTC", // a bad stored zone must not stop the whole app
     year: "numeric",
     month: "2-digit",
     day: "2-digit",

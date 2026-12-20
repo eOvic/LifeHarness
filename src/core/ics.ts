@@ -6,7 +6,14 @@ import { addDays, zonedToUtc } from "./time";
 import type { DaySchedule, Deadline, ScheduledBlock } from "./types";
 
 function esc(text: string): string {
-  return text.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  // Every kind of line break (a lone CR too: some readers split on it) becomes \n; other control
+  // characters go, so text from the plan can never start a new property or event.
+  return String(text)
+    .replace(/\\/g, "\\\\")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,")
+    .replace(/\r\n|\r|\n/g, "\\n")
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
 }
 
 /** Fold to 75 octets per line (continuation lines start with a space), UTF-8 safe. */
@@ -51,7 +58,7 @@ export function toIcs(days: DaySchedule[], tz: string, calName = "LifeHarness", 
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
     `X-WR-CALNAME:${esc(calName)}`,
-    `X-WR-TIMEZONE:${tz}`,
+    `X-WR-TIMEZONE:${esc(tz)}`,
   ];
   const byDate = new Map(days.map((d) => [d.date, d]));
   for (const d of days) {

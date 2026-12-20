@@ -71,12 +71,12 @@ describe("start fresh", () => {
 
   it("can be undone: the backup puts the plan, the life map and the marks back", () => {
     startFresh({ work: true, fixed: true, tracking: true }, new Date("2030-01-01T10:00:00Z")); // newer than the other tests' backups
-    expect(lastFreshBackup()?.at).toBe("2030-01-01T10:00:00Z");
-    expect(undoFresh()).toEqual({ restored: "2030-01-01T10:00:00Z" });
+    expect(lastFreshBackup()?.at).toBe("2030-01-01T10:00:00.000Z");
+    expect(undoFresh()).toEqual({ restored: "2030-01-01T10:00:00.000Z" });
     expect(getPlans().map((p) => p.version)).toEqual([1]);
     expect(getProfile().goals?.[0].id).toBe("exams");
     expect(getTracking()).toEqual(marks);
-    expect(lastFreshBackup()?.at).not.toBe("2030-01-01T10:00:00Z"); // that backup is used up
+    expect(lastFreshBackup()?.at).not.toBe("2030-01-01T10:00:00.000Z"); // that backup is used up
   });
 });
 
@@ -101,6 +101,27 @@ describe("fixed commitments with dates", () => {
   it("the life map drops a date that isn't one (it would hide the commitment)", () => {
     const { profile } = mergeProfile({}, { fixed: [{ id: "x", title: "X", days: ["mon"], start: "09:00", end: "10:00", until: "end of term" }] });
     expect(profile.fixed?.[0].until).toBeUndefined();
+  });
+});
+
+describe("Start fresh twice at the same instant (found by the security review)", () => {
+  it("keeps the first backup: undo restores the life map from before both", () => {
+    const at = new Date("2031-01-01T10:00:00Z");
+    startFresh({ everything: true, tracking: true }, at);
+    startFresh({ work: true }, at); // a double click, a retried request
+    expect(undoFresh()?.restored).toBe("2031-01-01T10:00:00.000Z"); // the second (newest) backup first…
+    expect(undoFresh()?.restored).toBe("2031-01-01T10:00:00.000Z"); // …then the first, untouched
+    expect(getProfile().goals?.[0].id).toBe("exams");
+    expect(getTracking()).toEqual(marks);
+  });
+
+  it("writes backups readable by you only", () => {
+    if (process.platform === "win32") return;
+    startFresh({}, new Date("2032-01-01T10:00:00Z"));
+    const dir = `${DATA_DIR}/backups/${lastFreshBackup()!.name}`;
+    expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+    expect(fs.statSync(`${dir}/profile.json`).mode & 0o777).toBe(0o600);
+    undoFresh();
   });
 });
 

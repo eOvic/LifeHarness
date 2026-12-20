@@ -4,12 +4,12 @@
 import { snapshotOf } from "../core/profile";
 import { weekReport, type WeekReport } from "../core/report";
 import { buildWeek } from "../core/scheduler";
-import { addDays, nowIn, weekStartOf } from "../core/time";
+import { isTimeZone, addDays, nowIn, weekStartOf } from "../core/time";
 import type { DaySchedule, Plan, Profile, WeekSchedule } from "../core/types";
 import { getPlans, getProfile, getTracking } from "./store";
 
 export function clock(profile: Profile = getProfile()) {
-  const tz = profile.timezone || "UTC";
+  const tz = isTimeZone(profile.timezone) ? profile.timezone : "UTC"; // a bad stored zone can't stop the app
   const now = nowIn(tz);
   return { tz, today: now.date, nowMin: now.min, weekStart: profile.weekStart ?? "mon" };
 }

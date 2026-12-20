@@ -6,6 +6,7 @@ import { validateToolCall, type Api, type AssistantMessage, type Message, type M
 import { describeModelError, type ErrorAction } from "./errors";
 import type { StreamFn } from "./llm";
 import { systemPrompt } from "./prompts";
+import { clampDeep } from "../core/limits";
 import { currentPlan, getChat, saveChat, type AskQuestionArgs, type ChatRecord, type QuestionAnswer } from "./store";
 import {
   PHASE_TOOLS,
@@ -205,7 +206,7 @@ export async function runTurn(chatId: string, input: TurnInput, emit: (e: TurnEv
         }
         let args: Record<string, unknown>;
         try {
-          args = validateToolCall([tool], c);
+          args = clampDeep(validateToolCall([tool], c)); // sizes bounded before anything is stored
         } catch (e) {
           rec.messages.push(toolResult(c, `Invalid arguments: ${(e as Error).message}`, true));
           continue;

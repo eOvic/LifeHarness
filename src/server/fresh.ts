@@ -31,6 +31,8 @@ export interface FreshResult {
 
 const FILES = ["profile.json", "plans.json", "tracking.json"] as const;
 const KEEP_BACKUPS = 5;
+/** fresh-20261220T202333123Z (milliseconds), with -2, -3… if two land in the same millisecond. */
+const BACKUP_NAME = /^fresh-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})?Z(?:-\d+)?$/;
 const backupsDir = () => path.join(/*turbopackIgnore: true*/ DATA_DIR, "backups");
 
 /** The newest start-fresh backup, if any: what "undo" would restore. */
@@ -39,26 +41,40 @@ export function lastFreshBackup(): { name: string; at: string } | null {
   if (!fs.existsSync(/*turbopackIgnore: true*/ dir)) return null;
   const names = fs
     .readdirSync(/*turbopackIgnore: true*/ dir)
-    .filter((n) => /^fresh-\d{8}T\d{6}Z$/.test(n))
+    .filter((n) => BACKUP_NAME.test(n))
     .sort();
   const name = names[names.length - 1];
   if (!name) return null;
-  const m = name.match(/^fresh-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/)!;
-  return { name, at: `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z` };
+  const m = name.match(BACKUP_NAME)!;
+  return { name, at: `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}${m[7] ? `.${m[7]}` : ""}Z` };
 }
 
 function backUp(now: Date): string {
-  const name = `fresh-${now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "")}`;
-  const dir = path.join(/*turbopackIgnore: true*/ backupsDir(), name);
-  fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(/*turbopackIgnore: true*/ backupsDir(), { recursive: true, mode: 0o700 });
+  const base = `fresh-${now.toISOString().replace(/[-:.]/g, "")}`;
+  // Never reuse a folder: a second Start fresh in the same instant must not overwrite the first
+  // backup with already-cleared files (found by the security review: undo then lost everything).
+  let name = base;
+  let dir = "";
+  for (let i = 2; ; i++) {
+    dir = path.join(/*turbopackIgnore: true*/ backupsDir(), name);
+    try {
+      fs.mkdirSync(/*turbopackIgnore: true*/ dir, { mode: 0o700 });
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST" || i > 50) throw e;
+      name = `${base}-${i}`;
+    }
+  }
   for (const f of FILES) {
     const src = path.join(/*turbopackIgnore: true*/ DATA_DIR, f);
-    if (fs.existsSync(/*turbopackIgnore: true*/ src)) fs.copyFileSync(/*turbopackIgnore: true*/ src, path.join(/*turbopackIgnore: true*/ dir, f));
+    // Read and write (not copyFile, which keeps a source's looser mode): private whatever it was.
+    if (fs.existsSync(/*turbopackIgnore: true*/ src)) fs.writeFileSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ dir, f), fs.readFileSync(/*turbopackIgnore: true*/ src), { mode: 0o600, flag: "wx" });
   }
   // Keep the newest few: each is small, but there's no reason to keep them forever.
   const all = fs
     .readdirSync(/*turbopackIgnore: true*/ backupsDir())
-    .filter((n) => /^fresh-\d{8}T\d{6}Z$/.test(n))
+    .filter((n) => BACKUP_NAME.test(n))
     .sort();
   for (const old of all.slice(0, Math.max(0, all.length - KEEP_BACKUPS))) {
     const d = path.join(/*turbopackIgnore: true*/ backupsDir(), old);

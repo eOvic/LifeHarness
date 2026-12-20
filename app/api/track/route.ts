@@ -1,5 +1,5 @@
 import type { MarkStatus } from "@/src/core/types";
-import { MarkError, markBlock } from "@/src/server/track";
+import { MarkError, markBlock, markBlocks } from "@/src/server/track";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,7 +10,7 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { date?: string; key?: string; status?: MarkStatus | null; marks?: { date: string; key: string; status: MarkStatus | null }[] };
   try {
     if (Array.isArray(body.marks)) {
-      for (const m of body.marks) markBlock(m.date, m.key, m.status);
+      markBlocks(body.marks);
       return Response.json({ ok: true, count: body.marks.length });
     }
     return Response.json({ ok: true, marks: markBlock(body.date ?? "", body.key ?? "", body.status ?? null) });

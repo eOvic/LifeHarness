@@ -76,7 +76,12 @@ export interface ClaudeCommand {
 }
 
 const unquote = (dir: string) => dir.replace(/^"(.*)"$/, "$1"); // Windows PATH entries may be quoted
-const pathDirs = () => (process.env.PATH ?? "").split(path.delimiter).filter(Boolean).map(unquote);
+const pathDirs = () =>
+  (process.env.PATH ?? "")
+    .split(path.delimiter)
+    .filter(Boolean)
+    .map(unquote)
+    .filter((d) => path.isAbsolute(d)); // "." or "bin" would resolve against the server's folder
 const isFile = (p: string) => {
   try {
     return fs.statSync(/*turbopackIgnore: true*/ p).isFile();

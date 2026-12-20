@@ -211,7 +211,7 @@ export class LoginError extends Error {}
 export function cleanKey(raw: string): string {
   const key = raw.trim().replace(/^["']|["']$/g, "");
   if (!key) throw new LoginError("Paste a key first.");
-  if (key.startsWith("!")) throw new LoginError("That doesn't look like an API key.");
+  if (key.startsWith("!") || key.includes("$")) throw new LoginError("That doesn't look like an API key."); // "!cmd" and "$VAR" mean something else to the provider library
   if (key.length > 512 || /[\s\x00-\x1f\x7f]/.test(key)) throw new LoginError("That doesn't look like an API key (it contains spaces or line breaks).");
   return key;
 }

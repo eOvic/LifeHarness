@@ -1,5 +1,6 @@
 // The life map: merging the interviewer's partial updates, and measuring what is still unknown.
-import { isHM } from "./time";
+import { isHM, isTimeZone } from "./time";
+import { clampDeep, LIST_MAX } from "./limits";
 import { DAYS, type Deadline, type FixedCommitment, type Goal, type Profile, type ProfileSnapshot, type Task } from "./types";
 
 export interface ProfilePatch extends Partial<Omit<Profile, "updatedAt" | "lessons">> {
@@ -58,15 +59,21 @@ function stripUndefined<T extends object>(o: T): T {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 }
 
-export function mergeProfile(p: Profile, patch: ProfilePatch): { profile: Profile; changes: string[] } {
+export function mergeProfile(p: Profile, rawPatch: ProfilePatch): { profile: Profile; changes: string[] } {
+  const patch = clampDeep(rawPatch ?? {}); // sizes and nesting bounded: it all goes into every prompt
   const changes: string[] = [];
   const next: Profile = { ...p };
+  if (patch.timezone !== undefined && patch.timezone !== null && !isTimeZone(patch.timezone))
+    throw new Error(`"${String(patch.timezone).slice(0, 40)}" isn't a time zone. Use an IANA name like "Europe/Paris" or "Africa/Cairo".`);
+  if (patch.weekStart != null && !DAYS.includes(patch.weekStart)) throw new Error(`weekStart must be one of ${DAYS.join(", ")}`);
   const scalar = ["name", "about", "timezone", "vision", "weekStart", "fixedConfirmed", "goalsConfirmed"] as const;
+  const bools = new Set<string>(["fixedConfirmed", "goalsConfirmed"]);
   for (const k of scalar) {
-    if (patch[k] !== undefined && patch[k] !== null) {
-      (next as Record<string, unknown>)[k] = patch[k];
-      changes.push(`${k} set`);
-    }
+    const v = patch[k];
+    if (v === undefined || v === null) continue;
+    if (bools.has(k) ? typeof v !== "boolean" : typeof v !== "string") continue; // wrong type: ignored, never stored
+    (next as Record<string, unknown>)[k] = v;
+    changes.push(`${k} set`);
   }
   for (const k of ["location", "capacity"] as const) {
     if (patch[k] && typeof patch[k] === "object") {
@@ -154,6 +161,15 @@ export function mergeProfile(p: Profile, patch: ProfilePatch): { profile: Profil
       };
     }
     changes.push("removed: " + Object.entries(rm).filter(([, v]) => v?.length).map(([k, v]) => `${k}(${v!.length})`).join(", "));
+  }
+  // List sizes: keep what was there; refuse what goes past the cap (and say so).
+  for (const [k, max] of Object.entries(LIST_MAX)) {
+    const list = (next as Record<string, unknown>)[k];
+    if (Array.isArray(list) && list.length > max) {
+      const before = ((p as Record<string, unknown>)[k] as unknown[] | undefined)?.length ?? 0;
+      (next as Record<string, unknown>)[k] = list.slice(0, Math.max(max, before));
+      changes.push(`${k}: limit of ${max} reached, ${list.length - Math.max(max, before)} not added`);
+    }
   }
   next.updatedAt = new Date().toISOString();
   return { profile: next, changes };

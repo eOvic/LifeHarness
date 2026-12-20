@@ -455,7 +455,7 @@ function weekStats(days: DaySchedule[]): WeekSchedule["stats"] {
   let awake = 0;
   let scheduled = 0;
   const byCategory: Partial<Record<Category, number>> = {};
-  const byGoal: Record<string, number> = {};
+  const byGoal: Record<string, number> = Object.create(null); // goal ids like "constructor" are just names
   const freeByDay: Record<string, number> = {};
   for (const d of days) {
     const a = Math.max(0, Math.min(d.bed, 1440) - d.wake);

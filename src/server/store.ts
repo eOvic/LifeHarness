@@ -16,6 +16,7 @@ function file(...p: string[]) {
 }
 
 export function readJson<T>(rel: string, fallback: T): T {
+  ensurePrivate();
   const f = file(rel);
   let text: string;
   try {
@@ -122,7 +123,27 @@ export function getProfile(): Profile {
   const p = readJson<Profile | null>("profile.json", null);
   return p ?? { timezone: systemTimezone() };
 }
-export const saveProfile = (p: Profile) => writeJson("profile.json", p);
+/** Saving keeps the previous version in history/ (the newest 20), so a wrong change, by the AI or by
+ *  anyone, can be undone by hand. */
+export function saveProfile(p: Profile) {
+  const cur = file("profile.json");
+  try {
+    if (fs.existsSync(/*turbopackIgnore: true*/ cur)) {
+      const dir = file("history");
+      fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true, mode: 0o700 });
+      const stamp = new Date().toISOString().replace(/[-:.]/g, "");
+      fs.writeFileSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ dir, `profile-${stamp}-${randomUUID().slice(0, 4)}.json`), fs.readFileSync(/*turbopackIgnore: true*/ cur), { mode: 0o600, flag: "wx" });
+      const all = fs
+        .readdirSync(/*turbopackIgnore: true*/ dir)
+        .filter((n) => /^profile-\d{8}T\d{9}Z-[0-9a-f]{4}\.json$/.test(n))
+        .sort();
+      for (const old of all.slice(0, Math.max(0, all.length - 20))) fs.rmSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ dir, old), { force: true });
+    }
+  } catch (e) {
+    console.error(`[store] profile history: ${(e as Error).message}`); // never blocks the save itself
+  }
+  writeJson("profile.json", p);
+}
 
 // ---- plans (versioned; each adopted version applies from its adoption date) --------------
 export const getPlans = () => readJson<Plan[]>("plans.json", []);
