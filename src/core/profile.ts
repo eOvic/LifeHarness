@@ -108,7 +108,7 @@ export function mergeProfile(p: Profile, patch: ProfilePatch): { profile: Profil
     next.values = vals;
   }
   if (patch.goals) next.goals = upsertById<Goal>(p.goals, patch.goals.map(normalizeGoal), "goal", changes, (g) => g.title);
-  if (patch.fixed) next.fixed = upsertById<FixedCommitment>(p.fixed, patch.fixed, "fixed", changes, (f) => f.title);
+  if (patch.fixed) next.fixed = upsertById<FixedCommitment>(p.fixed, patch.fixed.map(normalizeFixed), "fixed", changes, (f) => f.title);
   if (patch.ifThen) next.ifThen = upsertById(p.ifThen, patch.ifThen, "if-then", changes, (x) => x.then);
   if (patch.tasks) {
     const today = new Date().toISOString().slice(0, 10);
@@ -157,6 +157,13 @@ export function mergeProfile(p: Profile, patch: ProfilePatch): { profile: Profil
   }
   next.updatedAt = new Date().toISOString();
   return { profile: next, changes };
+}
+
+/** Drops a from/until that isn't a real YYYY-MM-DD date (it would hide the commitment for good). */
+function normalizeFixed(f: FixedCommitment): FixedCommitment {
+  const out = { ...f };
+  for (const k of ["from", "until"] as const) if (out[k] !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(String(out[k]))) delete out[k];
+  return out;
 }
 
 function normalizeTask(t: Task, since?: string): Task {

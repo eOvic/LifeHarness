@@ -71,6 +71,10 @@ export interface FixedCommitment {
   /** Travel time blocked before and after. */
   travelMin?: number;
   note?: string;
+  /** First and last date it applies (YYYY-MM-DD, inclusive). A one-off, like an exam, has both on its
+   *  date; a term's lectures end on the last day of term. Unset: every week, for good. */
+  from?: string;
+  until?: string;
 }
 
 export type PrayerMethod =
@@ -226,6 +230,8 @@ export interface Plan {
   blocks: BlockSpec[];
   snapshot?: ProfileSnapshot;
   chatId?: string;
+  /** An empty week from "Start fresh": no blocks until the person plans again. */
+  cleared?: boolean;
 }
 
 export type BlockSource = "block" | "fixed" | "prayer" | "sleep";

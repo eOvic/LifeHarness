@@ -56,6 +56,8 @@ const fixedSchema = obj(
     category: enm(CATEGORY_KEYS),
     travelMin: num("Commute minutes blocked before and after"),
     note: str(),
+    from: str("First date it applies, YYYY-MM-DD (optional)"),
+    until: str("Last date it applies, YYYY-MM-DD (optional). A one-off event (an exam, an appointment): from = until = its date, with days = that weekday. Lectures: until = the last day of term."),
   },
   ["id", "title", "days", "start", "end"],
 );

@@ -168,6 +168,7 @@ export function buildWeek(input: ScheduleInput, weekStartDate: string): WeekSche
     // Fixed commitments
     for (const f of snapshot.fixed ?? []) {
       if (!f.days?.includes(day) || !isHM(f.start) || !isHM(f.end)) continue;
+      if ((f.from && date < f.from) || (f.until && date > f.until)) continue; // outside its dates
       const s = toMin(f.start);
       let e = toMin(f.end);
       if (e <= s) {
