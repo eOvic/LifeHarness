@@ -35,6 +35,10 @@ export interface Reminder {
   body: string;
   /** Page to open when the notification is clicked. */
   path: string;
+  /** The block it's about: the shell offers buttons for it (Start focus / Skip, or Done / Half / Skip). */
+  block?: { date: string; key: string };
+  /** "start": a block is starting; "end": a focus session's time is up. */
+  kind?: "start" | "end";
 }
 
 export const reminderSettings = (saved?: Partial<ReminderSettings>): ReminderSettings => ({ ...REMINDER_DEFAULTS, ...(saved ?? {}) });
@@ -63,7 +67,7 @@ export function remindersFor(
       if (b.source === "block" && s.blocks) {
         const lead = Math.max(0, s.before);
         add(
-          { id: `block:${d.date}:${b.key}:${lead}`, title: lead ? `In ${lead} min: ${b.title}` : b.title, body: b.ifThen ? `${time} · ${b.ifThen}` : time, path: "/today" },
+          { id: `block:${d.date}:${b.key}:${lead}`, title: lead ? `In ${lead} min: ${b.title}` : b.title, body: b.ifThen ? `${time} · ${b.ifThen}` : time, path: "/today", block: { date: d.date, key: b.key }, kind: "start" },
           zonedToUtc(d.date, b.start - lead, tz),
         );
       } else if (b.source === "prayer" && s.prayers) {
@@ -80,7 +84,7 @@ export function remindersFor(
         open.length && `${open.length} of ${due.length} ${due.length === 1 ? "block" : "blocks"} ${open.length === 1 ? "isn't" : "aren't"} marked yet.`,
         openTasks.length && `Still to tick: ${openTasks.map((t) => t.title).join(", ")}.`,
       ].filter(Boolean);
-      if (parts.length) add({ id: `evening:${d.date}`, title: "Mark today", body: parts.join(" "), path: "/today" }, zonedToUtc(d.date, at, tz));
+      if (parts.length) add({ id: `evening:${d.date}`, title: "Mark today", body: parts.join(" "), path: "/today?catchup=1" }, zonedToUtc(d.date, at, tz));
     }
   }
   for (const a of deadlineAlerts(extra.deadlines)) {

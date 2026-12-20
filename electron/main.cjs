@@ -411,19 +411,89 @@ function updateTray() {
   if (want && !tray) {
     tray = new Tray(trayImage());
     tray.setToolTip(PRODUCT);
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: `Open ${PRODUCT}`, click: () => showApp() },
-        { label: "Today", click: () => showApp("/today") },
-        { type: "separator" },
-        { label: `Quit ${PRODUCT}`, click: () => app.quit() },
-      ]),
-    );
+    setTrayMenu(null);
     if (!isMac) tray.on("click", () => showApp()); // on macOS a click opens the menu, as menu bar icons do
+    refreshTray();
+    trayLoop ??= setInterval(refreshTray, 30_000);
   } else if (!want && tray) {
     tray.destroy();
     tray = null;
   }
+}
+
+// ---- the tray as a control surface: what's on now, start focus, mark, catch up --------------------
+let trayLoop = null;
+const hm = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+const left = (min) => (min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`);
+
+/** Mark a block, start or stop focus: from a tray item or a notification button. */
+async function act(body, path = "/api/track") {
+  try {
+    await apiPost(path, body);
+  } catch (err) {
+    log(`action failed: ${err.message}`);
+    notify(PRODUCT, "That didn't work. Open Today to try again.", "/today");
+  }
+  pageChanged();
+  refreshTray();
+  refreshReminders();
+}
+const mark = (date, key, status) => act({ date, key, status });
+const markItems = (date, key) => [
+  { label: "✓ Done", click: () => mark(date, key, "done") },
+  { label: "½ Half", click: () => mark(date, key, "half") },
+  { label: "✗ Skipped", click: () => mark(date, key, "skip") },
+];
+
+/** The menu from /api/now (null: not loaded yet, only the basics). Labels are the person's own plan,
+ *  shown on their own screen; nothing is logged. */
+function setTrayMenu(s) {
+  if (!tray) return;
+  const items = [];
+  if (s) {
+    const c = s.current;
+    const f = s.focus;
+    if (f) {
+      items.push({ label: `Focus: ${f.title} · ${left(f.minLeft)} left`, enabled: false });
+      items.push({
+        label: "Stop and mark",
+        submenu: [
+          { label: `As suggested (${f.focusedMin} min focused)`, click: () => act({ action: "stop", status: "suggested" }, "/api/focus") },
+          { type: "separator" },
+          ...["done", "half", "skip"].map((st, i) => ({ label: ["✓ Done", "½ Half", "✗ Skipped"][i], click: () => act({ action: "stop", status: st }, "/api/focus") })),
+        ],
+      });
+      items.push({ label: "+5 min", click: () => act({ action: "extend", min: 5 }, "/api/focus") });
+    } else if (c) {
+      items.push({ label: `Now: ${c.title} · ${left(c.end - s.nowMin)} left`, enabled: false });
+      if (c.tracked && !c.mark) {
+        items.push({ label: "▶ Start focus", click: () => act({ action: "start", date: s.date, key: c.key }, "/api/focus") });
+        items.push({ label: "Mark", submenu: markItems(s.date, c.key) });
+      } else if (c.mark) items.push({ label: `Marked: ${{ done: "✓ done", half: "½ half", skip: "✗ skipped" }[c.mark]}`, enabled: false });
+    } else items.push({ label: "Now: free time", enabled: false });
+    if (s.next) items.push({ label: `Next: ${s.next.title} at ${hm(s.next.start)}`, enabled: false });
+    if (s.unmarked.length) items.push({ label: `Catch up: ${s.unmarked.length} to mark…`, click: () => showApp("/today?catchup=1") });
+    items.push({ type: "separator" });
+  }
+  items.push({ label: `Open ${PRODUCT}`, click: () => showApp() }, { label: "Today", click: () => showApp("/today") }, { type: "separator" }, { label: `Quit ${PRODUCT}`, click: () => app.quit() });
+  tray.setContextMenu(Menu.buildFromTemplate(items));
+  const tip = s?.focus ? `Focus: ${s.focus.title} (${left(s.focus.minLeft)} left)` : s?.current ? `Now: ${s.current.title}` : "";
+  tray.setToolTip(tip ? `${PRODUCT} · ${tip}` : PRODUCT);
+  if (isMac) tray.setTitle(s?.focus ? ` ${s.focus.minLeft}m` : ""); // a countdown beside the menu bar icon
+}
+
+async function refreshTray() {
+  if (!tray || !appOrigin) return;
+  try {
+    setTrayMenu(await apiGet("/api/now"));
+  } catch (err) {
+    log(`tray: ${err.message}`);
+  }
+}
+
+/** Tell the open page that marks or the focus session changed elsewhere (tray, notification). */
+function pageChanged() {
+  if (win && !win.isDestroyed()) win.webContents.send("lh:changed");
 }
 
 /** macOS: true when LifeHarness runs from Applications (from Downloads or the disk image, macOS gives it a
@@ -483,6 +553,27 @@ function apiGet(p) {
   });
 }
 
+/** POST JSON to the app's own server, with the per-launch secret. */
+function apiPost(p, body) {
+  return new Promise((resolve, reject) => {
+    if (!appOrigin) return reject(new Error("the server isn't up"));
+    const data = JSON.stringify(body);
+    const u = new URL(appOrigin + p);
+    const req = http.request(
+      { hostname: u.hostname, port: u.port, path: u.pathname, method: "POST", headers: { [SECRET_HEADER]: apiSecret, "content-type": "application/json", origin: appOrigin, "content-length": Buffer.byteLength(data) } },
+      (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (c) => (text += c));
+        res.on("end", () => (res.statusCode === 200 ? resolve(text ? JSON.parse(text) : {}) : reject(new Error(`${p}: HTTP ${res.statusCode}`))));
+      },
+    );
+    req.on("error", reject);
+    req.setTimeout(10_000, () => req.destroy(new Error(`${p}: timeout`)));
+    req.end(data);
+  });
+}
+
 const shownReminders = new Set(); // each reminder id is shown once per run
 const liveNotifications = new Set(); // keep references: a garbage-collected notification loses its click handler
 let reminderTimers = [];
@@ -493,10 +584,14 @@ let reminderLoop = null;
 // Settings → Reminders then says so, and points to the calendar options.
 let notificationState = "untested";
 
-/** A notification, ready to show (handlers attached first: some systems report "show" at once). */
-function makeNotification(title, body, page) {
+/** A notification, ready to show (handlers attached first: some systems report "show" at once).
+ *  `buttons`: [{ text, run }] (Linux with a notification server that has actions, Windows; macOS shows
+ *  them only for a signed app, so there a click opens the page as before). */
+function makeNotification(title, body, page, buttons = []) {
   if (!Notification.isSupported()) return null;
-  const n = new Notification({ title, body, icon: path.join(__dirname, "icon.png") });
+  const actions = isMac ? [] : buttons.map((b) => ({ type: "button", text: b.text }));
+  const n = new Notification({ title, body, icon: path.join(__dirname, "icon.png"), actions });
+  if (actions.length) n.on("action", (e, index) => buttons[e?.actionIndex ?? index]?.run());
   liveNotifications.add(n);
   if (liveNotifications.size > 20) liveNotifications.delete(liveNotifications.values().next().value);
   n.on("click", () => showApp(page));
@@ -510,8 +605,24 @@ function makeNotification(title, body, page) {
   return n;
 }
 
-function notify(title, body, page) {
-  makeNotification(title, body, page)?.show();
+function notify(title, body, page, buttons) {
+  makeNotification(title, body, page, buttons)?.show();
+}
+
+/** The buttons for a reminder about a block: start focus or skip it; or, when its focus time is up, mark it. */
+function reminderButtons(r) {
+  if (!r.block) return [];
+  const { date, key } = r.block;
+  if (r.kind === "end")
+    return [
+      { text: "✓ Done", run: () => act({ action: "stop", status: "done" }, "/api/focus") },
+      { text: "½ Half", run: () => act({ action: "stop", status: "half" }, "/api/focus") },
+      { text: "+5 min", run: () => act({ action: "extend", min: 5 }, "/api/focus") },
+    ];
+  return [
+    { text: "▶ Start focus", run: () => act({ action: "start", date, key }, "/api/focus") },
+    { text: "✗ Skip", run: () => mark(date, key, "skip") },
+  ];
 }
 
 /** Fetch what's due in the next hour and set a timer for each (the list covers 36 hours). */
@@ -546,7 +657,8 @@ async function fireReminder(id) {
   }
   if (!r || shownReminders.has(id)) return;
   shownReminders.add(id);
-  notify(r.title, r.body, r.path);
+  notify(r.title, r.body, r.path, reminderButtons(r));
+  refreshTray();
   log(`reminder shown (${id.split(":")[0]})`); // the kind only: logs stay free of plan details
 }
 
@@ -664,8 +776,22 @@ function buildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+// A stray throw in a tray, notification or power event handler: log it rather than show Electron's crash
+// dialog and leave the app half-working (as LearnHarness does).
+process.on("uncaughtException", (err) => log(`uncaught: ${(err && err.stack) || err}`));
+
+/** IPC only from our own window's page (the preload also runs on the "Starting…" data: page). */
+function trusted(e) {
+  try {
+    return !!appOrigin && !!e.senderFrame && new URL(e.senderFrame.url).origin === appOrigin;
+  } catch {
+    return false;
+  }
+}
+
 // "Open folder" buttons in Settings: only the app's own folders, never a path from the page.
-ipcMain.on("lh:open-folder", (_e, which) => {
+ipcMain.on("lh:open-folder", (e, which) => {
+  if (!trusted(e)) return;
   const licenses = app.isPackaged ? path.join(process.resourcesPath, "licenses") : null; // LICENSE + third-party notices
   const dir = { data: dataDir(), config: userData(), logs: logDir(), licenses }[which];
   if (dir) shell.openPath(dir);
@@ -673,6 +799,7 @@ ipcMain.on("lh:open-folder", (_e, which) => {
 
 // The renderer reports theme changes so the native chrome follows.
 ipcMain.on("lh:set-chrome", (e, c) => {
+  if (!trusted(e)) return;
   const w = BrowserWindow.fromWebContents(e.sender);
   if (!w || !c || typeof c.background !== "string") return;
   try {
@@ -687,10 +814,12 @@ ipcMain.on("lh:set-chrome", (e, c) => {
 app.on("second-instance", () => showApp()); // also brings it back from the tray
 
 // The page asks after saving reminder settings or adopting a plan; and what this shell can do.
-ipcMain.on("lh:refresh-shell", () => {
+ipcMain.on("lh:refresh-shell", (e) => {
+  if (!trusted(e)) return;
   updateTray();
   applyLoginItem();
   refreshReminders();
+  refreshTray();
 });
 ipcMain.handle("lh:shell-info", () => ({
   atLoginSupported: app.isPackaged && inApplications(),
@@ -702,8 +831,9 @@ ipcMain.handle("lh:shell-info", () => ({
 // answer within 5 s (not every system reports showing one).
 ipcMain.handle(
   "lh:test-reminder",
-  () =>
+  (e) =>
     new Promise((resolve) => {
+      if (!trusted(e)) return resolve({ result: "unsupported" });
       const n = makeNotification("Reminders work", `This is how ${PRODUCT} tells you a block is starting.`, "/settings");
       if (!n) return resolve({ result: "unsupported" });
       const done = (r) => {

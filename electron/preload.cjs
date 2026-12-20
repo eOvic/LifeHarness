@@ -16,3 +16,6 @@ contextBridge.exposeInMainWorld("lifeharness", {
   /** Show a test notification: { result: "shown" | "sent" | "failed" | "unsupported", error? } */
   testReminder: () => ipcRenderer.invoke("lh:test-reminder"),
 });
+
+// Marked or focused from the tray or a notification: the page reloads what it shows.
+ipcRenderer.on("lh:changed", () => window.dispatchEvent(new Event("lh:refresh")));

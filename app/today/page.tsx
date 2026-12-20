@@ -2,6 +2,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { CatchUpSheet, FocusControls, useNow } from "@/components/Focus";
 import PageHeader from "@/components/PageHeader";
 import { FreshBanner } from "@/components/StartFresh";
 import { DailyTasks, Deadlines, newId } from "@/components/TasksAndDeadlines";
@@ -27,6 +28,9 @@ export default function Today() {
   const [date, setDate] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [catchUp, setCatchUp] = useState(false);
+  const { now: nowState } = useNow(60_000);
+  const toMark = nowState?.unmarked.length ?? 0;
 
   const loadProfile = useCallback(() => getJson<{ profile: Profile }>("/api/profile").then((r) => setProfile(r.profile)).catch(() => {}), []);
   /** Tasks and deadlines live in the life map: edit them with a profile patch. */
@@ -54,7 +58,16 @@ export default function Today() {
     loadProfile();
     getJson<{ plan: Plan | null }>("/api/state").then((s) => setPlan(s.plan)).catch(() => setPlan(null));
     const t = setInterval(() => load(), 60_000);
-    return () => clearInterval(t);
+    // Marked from the tray or a notification: show it.
+    const changed = () => load(week?.start);
+    window.addEventListener("lh:refresh", changed);
+    // The evening check-in opens Today with the catch-up sheet.
+    if (new URLSearchParams(window.location.search).get("catchup")) setCatchUp(true);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("lh:refresh", changed);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load, loadProfile]);
 
   const day = week?.days.find((d) => d.date === date);
@@ -177,9 +190,31 @@ export default function Today() {
               <FreshBanner interview={!!profile && !profile.values?.length && !profile.vision} />
             </div>
           )}
+          {toMark > 0 && (
+            <button
+              type="button"
+              onClick={() => setCatchUp(true)}
+              data-lh="catchup-open"
+              className="mb-3 flex w-full items-center justify-between rounded-xl border border-warn/40 px-4 py-2.5 text-left text-[14px] text-ink transition hover:bg-hover"
+            >
+              <span>
+                {toMark} {toMark === 1 ? "block" : "blocks"} from the last days {toMark === 1 ? "isn't" : "aren't"} marked yet
+              </span>
+              <span className="lh-mono text-[11px] uppercase tracking-[0.07em] text-warn">Catch up →</span>
+            </button>
+          )}
+          {catchUp && (
+            <CatchUpSheet
+              onClose={() => {
+                setCatchUp(false);
+                if (window.location.search) window.history.replaceState(null, "", "/today");
+                load(week.start);
+              }}
+            />
+          )}
           {isToday && (
             <div className="grid gap-3 sm:grid-cols-2">
-              <NowCard label="Now" block={current} goals={goals} nowMin={week.nowMin} />
+              <NowCard label="Now" block={current} goals={goals} nowMin={week.nowMin} date={day.date} mark={current ? dm[current.key]?.status : undefined} />
               <NowCard label="Next" block={next} goals={goals} nowMin={week.nowMin} />
             </div>
           )}
@@ -270,7 +305,7 @@ export default function Today() {
   );
 }
 
-function NowCard({ label, block, goals, nowMin }: { label: string; block?: ScheduledBlock; goals: Record<string, string>; nowMin: number }) {
+function NowCard({ label, block, goals, nowMin, date, mark }: { label: string; block?: ScheduledBlock; goals: Record<string, string>; nowMin: number; date?: string; mark?: MarkStatus }) {
   if (!block) {
     return (
       <div className="rounded-2xl border border-dashed border-line px-5 py-4">
@@ -311,6 +346,7 @@ function NowCard({ label, block, goals, nowMin }: { label: string; block?: Sched
         </div>
       )}
       {!block.ifThen && block.note && <div className="mt-2 text-sm text-muted">{block.note}</div>}
+      {isNow && date && block.tracked && !block.overlay && <FocusControls date={date} blockKey={block.key} marked={mark} />}
     </div>
   );
 }
