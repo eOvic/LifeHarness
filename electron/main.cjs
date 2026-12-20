@@ -25,7 +25,7 @@ const net = require("node:net");
 const path = require("node:path");
 
 const PRODUCT = "LifeHarness";
-const DEV_URL = process.env.LIFEHARNESS_DEV_URL || "";
+const DEV_URL = app.isPackaged ? "" : process.env.LIFEHARNESS_DEV_URL || ""; // never in an installed app
 const isMac = process.platform === "darwin";
 
 app.setName(PRODUCT);
@@ -53,8 +53,8 @@ function rotate(file) {
 
 function log(msg) {
   try {
-    fs.mkdirSync(logDir(), { recursive: true });
-    fs.appendFileSync(path.join(logDir(), "main.log"), `[${new Date().toISOString()}] ${msg}\n`);
+    fs.mkdirSync(logDir(), { recursive: true, mode: 0o700 });
+    fs.appendFileSync(path.join(logDir(), "main.log"), `[${new Date().toISOString()}] ${msg}\n`, { mode: 0o600 });
   } catch {
     /* logging must never crash the app */
   }
@@ -108,8 +108,12 @@ function saveState(win) {
 let server = null;
 let serverPort = 0;
 let quitting = false;
-const apiSecret = randomBytes(32).toString("hex");
+// A fresh secret for every server process (a restart gets a new one), so a secret seen by anything
+// else that answered on the port is useless.
+let apiSecret = (DEV_URL && process.env.LIFEHARNESS_DEV_SECRET) || randomBytes(32).toString("hex"); // dev: the dev server's key
 const SECRET_HEADER = "x-lifeharness-secret";
+const CHALLENGE_HEADER = "x-lifeharness-challenge";
+const { createHmac, timingSafeEqual } = require("node:crypto");
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -123,15 +127,34 @@ function freePort() {
   });
 }
 
-function waitHealthy(url, child, timeoutMs = 45000) {
+/** Ready when /api/health answers AND proves it is our server: it signs a random challenge with this
+ *  launch's secret (another program that grabbed the port can't). `secret` null: a dev server. */
+function waitHealthy(url, child, timeoutMs = 45000, secret = null) {
   const started = Date.now();
   return new Promise((resolve, reject) => {
     const tick = () => {
       if (child && child.exitCode !== null) return reject(new Error(`server exited with code ${child.exitCode}`));
-      const req = http.get(`${url}/api/health`, (res) => {
-        res.resume();
-        if (res.statusCode === 200) resolve();
-        else retry();
+      const nonce = randomBytes(16).toString("hex");
+      const req = http.get(`${url}/api/health`, { headers: secret ? { [CHALLENGE_HEADER]: nonce } : {} }, (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (c) => (body += c));
+        res.on("end", () => {
+          if (res.statusCode !== 200) return retry();
+          if (!secret) return resolve();
+          let proof = "";
+          try {
+            proof = String(JSON.parse(body).proof || "");
+          } catch {
+            /* not ours */
+          }
+          const want = createHmac("sha256", secret).update(nonce).digest("hex");
+          if (proof.length === want.length && timingSafeEqual(Buffer.from(proof), Buffer.from(want))) resolve();
+          else {
+            log("something else answers on the server's port: not trusted");
+            retry();
+          }
+        });
       });
       req.on("error", retry);
       req.setTimeout(2000, () => req.destroy());
@@ -141,15 +164,22 @@ function waitHealthy(url, child, timeoutMs = 45000) {
   });
 }
 
-async function startServer() {
+async function startServer({ newPort = false } = {}) {
   const serverJs = path.join(process.resourcesPath, "server", "server.js");
   if (!fs.existsSync(serverJs)) throw new Error(`server not found at ${serverJs}`);
-  const port = serverPort || (await freePort()); // a restart keeps the port: the window's origin stays valid
+  // A restart keeps the port (the window's origin and its saved state stay valid) unless that failed.
+  const port = !newPort && serverPort ? serverPort : await freePort();
   serverPort = port;
-  fs.mkdirSync(dataDir(), { recursive: true });
-  fs.mkdirSync(logDir(), { recursive: true });
+  apiSecret = randomBytes(32).toString("hex");
+  const secret = apiSecret;
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (k === "NODE_OPTIONS" || k.startsWith("ELECTRON_") || k.startsWith("LIFEHARNESS_")) delete env[k]; // nothing injected from outside
+  for (const d of [userData(), dataDir(), logDir()]) {
+    fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+    if (process.platform !== "win32") fs.chmodSync(d, 0o700); // also when it already existed (older versions)
+  }
   rotate(path.join(logDir(), "server.log"));
-  const out = fs.openSync(path.join(logDir(), "server.log"), "a");
+  const out = fs.openSync(path.join(logDir(), "server.log"), "a", 0o600);
   // macOS: keep Next's process title away from Launch Services, or a second icon appears in the Dock
   // (server-title-guard.cjs, put beside the server by scripts/after-pack.cjs).
   const guard = path.join(process.resourcesPath, "server-title-guard.cjs");
@@ -157,14 +187,14 @@ async function startServer() {
   server = spawn(process.execPath, args, {
     cwd: path.dirname(serverJs),
     env: {
-      ...process.env,
+      ...env,
       ELECTRON_RUN_AS_NODE: "1",
       NODE_ENV: "production",
       PORT: String(port),
       HOSTNAME: "127.0.0.1", // never listen on the network
       LIFEHARNESS_DATA_DIR: dataDir(),
       LIFEHARNESS_AUTH_FILE: authFile(),
-      LIFEHARNESS_API_SECRET: apiSecret,
+      LIFEHARNESS_API_SECRET: secret,
       LIFEHARNESS_VERSION: app.getVersion(),
       LIFEHARNESS_DESKTOP: "1",
       // Our end of its stdin stays open while this shell lives; when it closes (quit or crash), the
@@ -181,7 +211,7 @@ async function startServer() {
     if (!quitting && child === server) restartServer();
   });
   const url = `http://127.0.0.1:${port}`;
-  await waitHealthy(url, child);
+  await waitHealthy(url, child, 45000, secret);
   log(`server ready on ${url}`);
   return url;
 }
@@ -198,8 +228,29 @@ async function restartServer() {
     return;
   }
   try {
-    await startServer();
-    if (win && !win.isDestroyed()) win.webContents.reload();
+    let url;
+    try {
+      url = await startServer();
+    } catch (err) {
+      // The old port may have been taken by something else meanwhile: start on a new one.
+      log(`restart on the same port failed (${err && err.message}); trying a new port`);
+      if (server && server.exitCode === null) server.kill("SIGKILL");
+      url = await startServer({ newPort: true });
+    }
+    const origin = new URL(url).origin;
+    if (origin !== appOrigin) {
+      guardRequests(origin);
+      if (win && !win.isDestroyed()) {
+        let page = "";
+        try {
+          const cur = new URL(win.webContents.getURL());
+          page = cur.pathname + cur.search;
+        } catch {
+          /* the Starting… page */
+        }
+        openApp(url, page);
+      }
+    } else if (win && !win.isDestroyed()) win.webContents.reload();
   } catch (err) {
     log(`restart failed: ${err && err.message}`);
   }
@@ -225,7 +276,7 @@ function guardRequests(origin) {
     } catch {
       /* not a URL we care about */
     }
-    if (own) headers[SECRET_HEADER] = apiSecret;
+    if (own && (DEV_URL || (server && server.exitCode === null))) headers[SECRET_HEADER] = apiSecret; // only to our live server
     else delete headers[SECRET_HEADER];
     callback({ requestHeaders: headers });
   });
@@ -240,8 +291,8 @@ function attachContextMenu(w, origin) {
       items.push({ label: "Add to dictionary", click: () => w.webContents.session.addWordToSpellCheckerDictionary(p.misspelledWord) });
       items.push({ type: "separator" });
     }
-    if (p.linkURL && /^(https?|mailto):/.test(p.linkURL) && !p.linkURL.startsWith(origin)) {
-      items.push({ label: "Open link in browser", click: () => shell.openExternal(p.linkURL) });
+    if (p.linkURL && /^(https?|mailto):/.test(p.linkURL) && !inApp(p.linkURL)) {
+      items.push({ label: "Open link in browser", click: () => openExternal(p.linkURL) });
       items.push({ label: "Copy link address", click: () => clipboard.writeText(p.linkURL) });
       items.push({ type: "separator" });
     }
@@ -284,7 +335,40 @@ p{margin:0;letter-spacing:.08em;text-transform:uppercase;animation:pulse 1.6s ea
 
 /** The app's origin once its server is up: links and the context menu treat it as "in-app". */
 let appOrigin = "";
-const inApp = (target) => !!appOrigin && target.startsWith(appOrigin);
+const inApp = (target) => {
+  // The exact origin: "startsWith" let http://127.0.0.1:PORT@evil.example (userinfo) or another port in.
+  try {
+    return !!appOrigin && new URL(target).origin === appOrigin;
+  } catch {
+    return false;
+  }
+};
+
+// Our own help and sign-in pages open straight away; any other link (one the AI wrote, say) asks
+// first and shows the whole address, so a link can't quietly carry your plan away in its URL.
+const KNOWN_HOSTS = new Set(["github.com", "code.claude.com", "claude.ai", "console.anthropic.com", "platform.openai.com", "openrouter.ai", "aistudio.google.com", "accounts.google.com", "console.cloud.google.com", "calendar.google.com", "myaccount.google.com"]);
+async function openExternal(target) {
+  if (!/^(https?|mailto):/i.test(target)) return;
+  let host = "";
+  try {
+    host = new URL(target).hostname.toLowerCase();
+  } catch {
+    return;
+  }
+  if (!KNOWN_HOSTS.has(host)) {
+    const shown = target.length > 300 ? target.slice(0, 300) + "…" : target;
+    const r = await dialog.showMessageBox(win && !win.isDestroyed() ? win : undefined, {
+      type: "question",
+      buttons: ["Open in browser", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+      message: `Open this link in your browser?`,
+      detail: `${host ? host + "\n\n" : ""}${shown}`,
+    });
+    if (r.response !== 0) return;
+  }
+  shell.openExternal(target);
+}
 
 /** Opens the window at once, on the "Starting…" page; openApp() loads the app into it. */
 function createWindow() {
@@ -317,14 +401,19 @@ function createWindow() {
 
   // Links: in-app navigation stays in-app; anything else opens in the real browser.
   win.webContents.setWindowOpenHandler(({ url: target }) => {
-    if (/^(https?|mailto):/.test(target) && !inApp(target)) shell.openExternal(target);
+    if (!inApp(target)) openExternal(target);
     return { action: "deny" };
   });
-  win.webContents.on("will-navigate", (e, target) => {
-    if (!inApp(target)) {
+  const stayInApp = (e, target) => {
+    if (!inApp(target) && !(target.startsWith("data:text/html") && !appOrigin)) {
       e.preventDefault();
-      if (/^(https?|mailto):/.test(target)) shell.openExternal(target);
+      openExternal(target);
     }
+  };
+  win.webContents.on("will-navigate", stayInApp);
+  win.webContents.on("will-redirect", stayInApp);
+  win.webContents.on("will-frame-navigate", (e) => {
+    if (!e.isMainFrame && !inApp(e.url)) e.preventDefault(); // no foreign page inside a frame either
   });
 
   win.once("ready-to-show", () => win.show());
@@ -514,7 +603,7 @@ function applyLoginItem() {
       }
       const exe = process.env.APPIMAGE || process.execPath; // an AppImage runs from a temporary mount
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, autostartEntry(exe, [BACKGROUND_ARG, ...(process.env.APPIMAGE ? ["--no-sandbox"] : [])], PRODUCT));
+      fs.writeFileSync(file, autostartEntry(exe, [BACKGROUND_ARG, ...(process.env.APPIMAGE && app.commandLine.hasSwitch("no-sandbox") ? ["--no-sandbox"] : [])], PRODUCT));
     } else if (isMac) {
       const file = path.join(app.getPath("home"), "Library", "LaunchAgents", `${LOGIN_LABEL}.plist`);
       if (!on || !inApplications()) {
@@ -590,7 +679,9 @@ let notificationState = "untested";
 function makeNotification(title, body, page, buttons = []) {
   if (!Notification.isSupported()) return null;
   const actions = isMac ? [] : buttons.map((b) => ({ type: "button", text: b.text }));
-  const n = new Notification({ title, body, icon: path.join(__dirname, "icon.png"), actions });
+  // Linux notification servers may read <b>, <a href> in a body: plan text is shown as text.
+  const safe = process.platform === "linux" ? String(body).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") : body;
+  const n = new Notification({ title, body: safe, icon: path.join(__dirname, "icon.png"), actions });
   if (actions.length) n.on("action", (e, index) => buttons[e?.actionIndex ?? index]?.run());
   liveNotifications.add(n);
   if (liveNotifications.size > 20) liveNotifications.delete(liveNotifications.values().next().value);
@@ -769,7 +860,7 @@ function buildMenu() {
     { role: "editMenu" },
     {
       label: "View",
-      submenu: [{ role: "reload" }, { role: "toggleDevTools" }, { type: "separator" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }],
+      submenu: [{ role: "reload" }, ...(app.isPackaged ? [] : [{ role: "toggleDevTools" }]), { type: "separator" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }],
     },
     { role: "windowMenu" },
   ];
@@ -821,7 +912,7 @@ ipcMain.on("lh:refresh-shell", (e) => {
   refreshReminders();
   refreshTray();
 });
-ipcMain.handle("lh:shell-info", () => ({
+ipcMain.handle("lh:shell-info", (e) => (!trusted(e) ? null : {
   atLoginSupported: app.isPackaged && inApplications(),
   atLoginNote: !app.isPackaged ? "available in the installed app" : inApplications() ? "" : `move ${PRODUCT} to Applications first`,
   notifications: notificationState,
@@ -851,6 +942,7 @@ app.whenReady().then(async () => {
   buildMenu();
   // Deny-by-default permissions; only clipboard writes (copy buttons) are allowed.
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === "clipboard-sanitized-write"));
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => permission === "clipboard-sanitized-write" && !!appOrigin && origin === appOrigin);
   try {
     rotate(path.join(logDir(), "main.log"));
     if (await offerMoveToApplications()) return; // macOS reopens it from Applications
@@ -858,7 +950,7 @@ app.whenReady().then(async () => {
     const hidden = process.argv.includes(BACKGROUND_ARG) && shellSettings().background;
     if (!hidden) createWindow(); // "Starting…" right away
     const url = DEV_URL || (await startServer());
-    if (!DEV_URL) guardRequests(new URL(url).origin);
+    guardRequests(new URL(url).origin);
     openApp(url);
     updateTray();
     applyLoginItem();

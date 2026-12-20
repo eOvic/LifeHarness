@@ -89,7 +89,7 @@ try {
       // Start from another page (the demo opens on Today), so the click's navigation is the one we see.
       await page.goto(new URL(page.url()).origin + "/week", { waitUntil: "networkidle" });
       await app.evaluate(() => (globalThis as unknown as { __shown: Electron.Notification[] }).__shown.find((n) => n.title === "Mark today")!.emit("click"));
-      await page.waitForURL(/\/today$/, { timeout: 15_000 }).then(
+      await page.waitForURL(/\/today(\?catchup=1)?$/, { timeout: 15_000 }).then(
         () => check(true, "clicking it opens Today"),
         () => check(false, "clicking it opens Today", page.url()),
       );
@@ -104,7 +104,7 @@ try {
     await refresh();
     await sleep(800);
     const text = fs.existsSync(entry) ? fs.readFileSync(entry, "utf8") : "";
-    check(/^Exec=".+" --background/m.test(text), "start at login writes an autostart entry that starts in the background", text.match(/^Exec=.*$/m)?.[0] ?? "missing");
+    check(/^Exec=".+" "--background"/m.test(text), "start at login writes an autostart entry that starts in the background", text.match(/^Exec=.*$/m)?.[0] ?? "missing");
     await api("/api/settings", { atLogin: false });
     await refresh();
     await sleep(800);

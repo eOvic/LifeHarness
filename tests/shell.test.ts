@@ -33,10 +33,16 @@ describe("start when I log in", () => {
     expect(plist).not.toContain("<LifeHarness>");
   });
 
-  it("Linux: the same autostart entry as before (an AppImage passes its own path and --no-sandbox)", () => {
+  it("Linux: the autostart entry (an AppImage passes its own path and, when it needs it, --no-sandbox)", () => {
     expect(autostartEntry("/tmp/.mount_x/LifeHarness.AppImage", ["--background", "--no-sandbox"], "LifeHarness")).toBe(
-      '[Desktop Entry]\nType=Application\nName=LifeHarness\nComment=Reminders for your plan\nExec="/tmp/.mount_x/LifeHarness.AppImage" --background --no-sandbox\nIcon=lifeharness\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n',
+      '[Desktop Entry]\nType=Application\nName=LifeHarness\nComment=Reminders for your plan\nExec="/tmp/.mount_x/LifeHarness.AppImage" "--background" "--no-sandbox"\nIcon=lifeharness\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n',
     );
+  });
+
+  it("Linux: a path can't break out of the Exec line or add keys (escaped as the Desktop Entry spec says)", () => {
+    const exec = (p: string) => autostartEntry(p, ["--background"], "LifeHarness").split("\n").find((l) => l.startsWith("Exec="));
+    expect(exec('/home/u/Life"Harness $(id) `x` %f.AppImage')).toBe('Exec="/home/u/Life\\\\"Harness \\\\$(id) \\\\`x\\\\` %%f.AppImage" "--background"');
+    expect(() => autostartEntry("/home/u/a\nX-Evil=1", [], "LifeHarness")).toThrow(/line break/);
   });
 });
 

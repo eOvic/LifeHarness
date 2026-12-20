@@ -14,6 +14,17 @@ files:
 # The self-contained Next.js server (.next/standalone, with its traced node_modules) is copied to
 # resources/server by this hook:
 afterPack: scripts/after-pack.cjs
+# Electron fuses (flipped in the binary at build time): what an installed LifeHarness doesn't need is
+# off, so nobody can turn the app into a Node runner or debug it from the outside (NODE_OPTIONS,
+# --inspect), or load code from beside app.asar. runAsNode stays on: the shell starts its server with
+# ELECTRON_RUN_AS_NODE (moving it to utilityProcess would let it go). Asar integrity: next, once it can
+# be tested on a Mac and on Windows.
+electronFuses:
+  runAsNode: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: false
 # Installer file names carry no version, so the README can link straight to the latest release's files
 # (github.com/eOvic/LifeHarness/releases/latest/download/<file>). The version is in the release itself.
 # Windows: a per-user installer (no administrator needed), built on Windows itself (npm run desktop:build).

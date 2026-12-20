@@ -40,9 +40,18 @@ ${argv}
 `;
 }
 
-/** Linux: the autostart entry (an AppImage passes its own path and --no-sandbox in args). */
-function autostartEntry(exe, args, product) {
-  return `[Desktop Entry]\nType=Application\nName=${product}\nComment=Reminders for your plan\nExec="${exe}" ${args.join(" ")}\nIcon=lifeharness\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n`;
+/** One Exec argument, quoted as the Desktop Entry spec says: inside double quotes, \\ " ` $ are escaped
+ *  with a backslash; then, as the value is a string, every backslash is doubled again; % becomes %%.
+ *  A path with a line break could add keys to the file: refused. */
+function execArg(s) {
+  if (/[\r\n]/.test(s)) throw new Error("a path with a line break can't go in an autostart entry");
+  const quoted = `"${s.replace(/[\\"`$]/g, (c) => `\\${c}`)}"`;
+  return quoted.replace(/\\/g, "\\\\").replace(/%/g, "%%");
 }
 
-module.exports = { LABEL, launchAgentPlist, autostartEntry };
+/** Linux: the autostart entry (an AppImage passes its own path and, if it needs it, --no-sandbox). */
+function autostartEntry(exe, args, product) {
+  return `[Desktop Entry]\nType=Application\nName=${product}\nComment=Reminders for your plan\nExec=${[exe, ...args].map(execArg).join(" ")}\nIcon=lifeharness\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n`;
+}
+
+module.exports = { LABEL, launchAgentPlist, autostartEntry, execArg };
