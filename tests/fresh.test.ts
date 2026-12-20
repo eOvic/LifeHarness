@@ -103,3 +103,14 @@ describe("fixed commitments with dates", () => {
     expect(profile.fixed?.[0].until).toBeUndefined();
   });
 });
+
+describe("an unreadable data file", () => {
+  it("is kept as a copy before anything overwrites it", () => {
+    fs.writeFileSync(`${DATA_DIR}/profile.json`, '{"values": [{"name": "Faith first"}], "goals": [');
+    expect(getProfile().goals).toBeUndefined(); // the app carries on with defaults...
+    saveProfile({ timezone: "UTC" });
+    const copies = fs.readdirSync(DATA_DIR).filter((n) => n.startsWith("profile.json.unreadable-"));
+    expect(copies).toHaveLength(1); // ...but the original text is safe
+    expect(fs.readFileSync(`${DATA_DIR}/${copies[0]}`, "utf8")).toContain("Faith first");
+  });
+});

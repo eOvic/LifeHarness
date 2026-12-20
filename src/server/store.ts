@@ -16,10 +16,35 @@ function file(...p: string[]) {
 }
 
 export function readJson<T>(rel: string, fallback: T): T {
+  const f = file(rel);
+  let text: string;
   try {
-    return JSON.parse(fs.readFileSync(/*turbopackIgnore: true*/ file(rel), "utf8")) as T;
+    text = fs.readFileSync(/*turbopackIgnore: true*/ f, "utf8");
   } catch {
+    return fallback; // not there yet
+  }
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    preserveUnreadable(f, text);
     return fallback;
+  }
+}
+
+/** A file that exists but doesn't parse (hand-edited, cut short by a crash) would be replaced by
+ *  defaults on the next save, losing the life map. Keep a copy first, once per version of the file:
+ *  `profile.json.unreadable-<time>` next to it. (The same lesson as LearnHarness's auth store.) */
+const preserved = new Set<string>();
+function preserveUnreadable(f: string, text: string) {
+  const key = `${f}:${text.length}:${text.slice(0, 64)}`;
+  if (preserved.has(key) || !text.trim()) return;
+  preserved.add(key);
+  try {
+    const copy = `${f}.unreadable-${new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "")}`;
+    fs.writeFileSync(/*turbopackIgnore: true*/ copy, text, { mode: 0o600, flag: "wx" });
+    console.error(`[store] ${path.basename(f)} couldn't be read; kept a copy as ${path.basename(copy)}`);
+  } catch {
+    /* already kept this second */
   }
 }
 
