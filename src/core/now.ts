@@ -20,8 +20,10 @@ export interface Unmarked {
   core: boolean;
 }
 
-/** Tracked blocks that have ended and have no mark yet, oldest first, from `since` (a date) to now. */
-export function unmarkedBlocks(days: DaySchedule[], tracking: Tracking, today: string, nowMin: number, since: string): Unmarked[] {
+/** Tracked blocks that have ended and have no mark yet, oldest first, from `since` (a date) to now.
+ *  `after` (local date + minute): blocks that ended by then aren't asked about any more, after a fresh
+ *  start or "Let them go". */
+export function unmarkedBlocks(days: DaySchedule[], tracking: Tracking, today: string, nowMin: number, since: string, after?: { date: string; min: number }): Unmarked[] {
   const out: Unmarked[] = [];
   for (const d of [...days].sort((a, b) => a.date.localeCompare(b.date))) {
     if (d.date < since || d.date > today || !d.planVersion) continue;
@@ -29,6 +31,7 @@ export function unmarkedBlocks(days: DaySchedule[], tracking: Tracking, today: s
     for (const b of d.blocks) {
       if (!b.tracked || b.overlay || marks[b.key]) continue;
       if (d.date === today && b.end > nowMin) continue; // still to come or under way
+      if (after && (d.date < after.date || (d.date === after.date && b.end <= after.min))) continue; // let go
       out.push({ date: d.date, key: b.key, title: b.title, start: b.start, end: b.end, category: b.category, core: b.core });
     }
   }

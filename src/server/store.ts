@@ -109,6 +109,8 @@ export interface Settings {
   reminders?: Partial<ReminderSettings>;
   /** Desktop: keep running in the tray when the window closes, so reminders still come (default on). */
   background?: boolean;
+  /** Catch-up doesn't ask about blocks that ended before this instant (ISO): "Let them go". */
+  catchUpAfter?: string;
   /** Desktop: start in the background when you log in (default off). */
   atLogin?: boolean;
 }

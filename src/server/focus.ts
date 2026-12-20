@@ -2,10 +2,10 @@
 // time running out) suggests the mark from how much of the block was focused: ≥80% done, ≥30% half.
 // One session at a time, in data/focus.json, so the window, the tray and the notifications agree.
 import { nowAndNext, suggestMark, unmarkedBlocks, type Unmarked } from "../core/now";
-import { addDays, weekStartOf, zonedToUtc } from "../core/time";
+import { addDays, nowIn, weekStartOf, zonedToUtc } from "../core/time";
 import type { MarkStatus } from "../core/types";
 import { clock, scheduleWeek } from "./schedule";
-import { getProfile, getTracking, readJson, writeJson } from "./store";
+import { getPlans, getProfile, getSettings, getTracking, readJson, saveSettings, writeJson } from "./store";
 import { MarkError, markBlock } from "./track";
 
 export interface FocusSession {
@@ -68,10 +68,27 @@ export interface NowState {
   unmarked: Unmarked[];
 }
 
+/** The instant before which catch-up stops asking: the last Start fresh (the old plan's blocks are
+ *  history, not homework) or the last "Let them go", whichever is later. */
+export function catchUpAfter(): string | undefined {
+  const fresh = getPlans()
+    .filter((p) => p.cleared && p.adoptedAt)
+    .map((p) => p.adoptedAt!);
+  const all = [...fresh, getSettings().catchUpAfter].filter((x): x is string => !!x && !Number.isNaN(Date.parse(x)));
+  return all.sort().at(-1);
+}
+
+/** "Let them go": stop asking about every block that has ended so far (they stay unmarked). */
+export function letGo(now = new Date()) {
+  saveSettings({ ...getSettings(), catchUpAfter: now.toISOString() });
+}
+
 /** Everything the tray, the sidebar and the catch-up sheet need, in one read. */
 export function nowState(now = Date.now()): NowState {
   const profile = getProfile();
-  const { today, nowMin } = clock(profile);
+  const { today, nowMin, tz } = clock(profile);
+  const cut = catchUpAfter();
+  const after = cut ? nowIn(tz, new Date(cut)) : undefined;
   const ws = weekStartOf(today, profile.weekStart ?? "mon");
   const days = [...scheduleWeek(addDays(ws, -7), profile).days, ...scheduleWeek(ws, profile).days];
   const tracking = getTracking();
@@ -86,6 +103,6 @@ export function nowState(now = Date.now()): NowState {
       : null,
     next: next ? { key: next.key, title: next.title, start: next.start } : null,
     focus: f ? { ...f, minLeft: Math.max(0, Math.ceil((Date.parse(f.endsAt) - now) / 60_000)), focusedMin: minutes(f.startedAt, Math.min(now, Date.parse(f.endsAt))) } : null,
-    unmarked: unmarkedBlocks(days, tracking, today, nowMin, addDays(today, -6)),
+    unmarked: unmarkedBlocks(days, tracking, today, nowMin, addDays(today, -6), after ? { date: after.date, min: after.min } : undefined),
   };
 }

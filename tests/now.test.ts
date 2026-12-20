@@ -12,8 +12,8 @@ import { nowAndNext, suggestMark, unmarkedBlocks } from "@/src/core/now";
 import { addDays, nowIn, toMin } from "@/src/core/time";
 import type { DaySchedule, ScheduledBlock } from "@/src/core/types";
 import { POST as track } from "@/app/api/track/route";
-import { getFocus, nowState, startFocus, stopFocus } from "@/src/server/focus";
-import { DATA_DIR, getTracking, savePlans, saveProfile, saveTracking } from "@/src/server/store";
+import { catchUpAfter, getFocus, letGo, nowState, startFocus, stopFocus } from "@/src/server/focus";
+import { DATA_DIR, getSettings, getTracking, savePlans, saveProfile, saveSettings, saveTracking } from "@/src/server/store";
 
 afterAll(() => fs.rmSync(DATA_DIR, { recursive: true, force: true }));
 
@@ -34,6 +34,14 @@ describe("now, next and unmarked", () => {
     const u = unmarkedBlocks(days, tracking, "2026-12-21", 700, "2026-12-15");
     expect(u.map((x) => `${x.date} ${x.key}`)).toEqual(["2026-12-20 block:old", "2026-12-21 block:b"]);
     expect(unmarkedBlocks(days, tracking, "2026-12-21", 650, "2026-12-21").map((x) => x.key)).toEqual([]); // block:b is still under way
+  });
+
+  it("doesn't ask about blocks that ended before a fresh start or a \"let them go\"", () => {
+    const days = [day("2026-12-19", [b("block:old", 600, 660)]), day("2026-12-20", [b("block:fajr", 300, 320), b("block:late", 1300, 1320)])];
+    const all = unmarkedBlocks(days, {}, "2026-12-20", 1400, "2026-12-14");
+    expect(all.map((x) => x.key)).toEqual(["block:old", "block:fajr", "block:late"]);
+    const after = unmarkedBlocks(days, {}, "2026-12-20", 1400, "2026-12-14", { date: "2026-12-20", min: 1290 });
+    expect(after.map((x) => x.key)).toEqual(["block:late"]); // only what ended after the cutoff
   });
 
   it("suggests the mark from how much of the block was focused", () => {
@@ -93,6 +101,18 @@ describe("the focus timer and batch marking (live data folder)", () => {
     expect(getTracking()[today][s.current!.key].status).toBe("done");
     const bad = await track(new Request("http://x/api/track", { method: "POST", body: JSON.stringify({ marks: [{ date: addDays(today, 2), key: s.current!.key, status: "done" }] }) }));
     expect(bad.status).toBe(400); // a future day
+  });
+
+  it("starts catch-up at the last Start fresh, or at the last \"let them go\", whichever is later", () => {
+    savePlans([
+      { version: 1, createdAt: "2026-12-01T00:00:00Z", adoptedAt: "2026-12-01T00:00:00Z", approach: "", goals: [], blocks: [] },
+      { version: 2, createdAt: "2026-12-20T20:23:33Z", adoptedAt: "2026-12-20T20:23:33Z", approach: "", goals: [], blocks: [], cleared: true },
+    ]);
+    saveSettings({ ...getSettings(), catchUpAfter: undefined });
+    expect(catchUpAfter()).toBe("2026-12-20T20:23:33Z");
+    letGo(new Date("2027-01-05T10:00:00Z"));
+    expect(catchUpAfter()).toBe("2027-01-05T10:00:00.000Z");
+    saveSettings({ ...getSettings(), catchUpAfter: undefined });
   });
 
   it("time helpers agree with the fixture", () => expect(toMin("01:30")).toBe(90));

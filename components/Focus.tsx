@@ -149,6 +149,16 @@ export function CatchUpSheet({ onClose }: { onClose: () => void }) {
       reload();
     }
   };
+  const letGo = async () => {
+    setErr(null);
+    try {
+      await postJson("/api/now", { letGo: true });
+      changed();
+      onClose();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
   const byDay = new Map<string, Unmarked[]>();
   for (const u of items) byDay.set(u.date, [...(byDay.get(u.date) ?? []), u]);
 
@@ -164,6 +174,14 @@ export function CatchUpSheet({ onClose }: { onClose: () => void }) {
           </button>
         </div>
         <p className="px-6 text-[13.5px] text-muted">Blocks of the last 7 days that ended without a mark. A quick honest mark beats a perfect late one.</p>
+        {items.length > 0 && (
+          <div className="mt-2 flex items-center justify-between gap-3 px-6">
+            <span className="text-[12.5px] text-muted">{items.length > 15 ? "Too many to remember? " : ""}Let them go: they stay unmarked in your history, and the sheet stops asking.</span>
+            <Button size="sm" variant="secondary" onClick={letGo} data-lh="catchup-letgo">
+              Let them go
+            </Button>
+          </div>
+        )}
         <div className="mt-3 min-h-0 flex-1 overflow-y-auto px-6 pb-5">
           {!now && <p className="py-6 text-center text-sm text-muted">Loading…</p>}
           {now && !items.length && (
