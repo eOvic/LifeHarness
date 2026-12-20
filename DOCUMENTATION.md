@@ -163,7 +163,7 @@ Mark each block as you go:
 | **✗** | Skipped |
 
 - **Undo a mark:** click it again.
-- **Catch up:** when blocks from the last 7 days ended without a mark, Today says so. Click **Catch up →** for one sheet listing them all: tap ✓ ½ ✗ on each, or **All ✓** for a whole day. The evening check-in opens it too.
+- **Catch up:** when blocks from the last 7 days ended without a mark, Today says so. Click **Catch up →** for one sheet listing them all: tap ✓ ½ ✗ on each, or **All ✓** for a whole day. The evening check-in opens it too. After a break, **Let them go** stops it asking about everything that has ended so far (those blocks stay unmarked in your history). After **Start fresh** it only asks about blocks from then on.
 - **Be honest:** truthful marks are what the weekly review learns from.
 
 **Focus timer.** On the **Now** card, **▶ Start focus** runs a countdown to the end of the block under way. **Stop** asks how it went, with the likely answer highlighted from how much of the block you focused (most of it ✓, a good part ½, little ✗). **+5 min** gives you a little longer. When the time is up, LifeHarness asks the same question. It's a start signal for the blocks you chose yourself, which are the easiest to let slide, and it marks the block in the same step.
