@@ -11,6 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { _electron as electron, chromium, type Page } from "playwright-core";
+import { keyHeaders } from "./web-key";
 
 const arg = (n: string) => {
   const i = process.argv.indexOf(n);
@@ -49,7 +50,7 @@ if (arg("--exe")) {
   close = () => app.close();
 } else {
   const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", headless: true });
-  page = await browser.newPage({ viewport: { width: 1200, height: 950 } });
+  page = await browser.newPage({ ...keyHeaders(), viewport: { width: 1200, height: 950 } });
   origin = arg("--base") ?? "http://127.0.0.1:3210";
   authFile = arg("--auth-file");
   close = () => browser.close();

@@ -2,6 +2,7 @@
 //   npx tsx scripts/ui-e2e.ts [--base http://localhost:3210] [--rounds 3]
 import fs from "node:fs";
 import { chromium } from "playwright-core";
+import { keyHeaders } from "./web-key";
 
 const argv = process.argv.slice(2);
 const opt = (k: string, d: string) => {
@@ -21,7 +22,7 @@ const answers = [
 ];
 
 const browser = await chromium.launch({ executablePath: chrome, headless: true });
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const page = await browser.newPage({ ...keyHeaders(), viewport: { width: 1440, height: 900 } });
 const errors: string[] = [];
 page.on("pageerror", (e) => errors.push(e.message));
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));

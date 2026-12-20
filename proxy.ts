@@ -38,6 +38,23 @@ const SECURITY_HEADERS: Record<string, string> = {
   "Cross-Origin-Resource-Policy": "same-origin",
 };
 
+/** Constant-time string comparison (no early exit an attacker could time). */
+function same(a: string | null | undefined, b: string): boolean {
+  if (typeof a !== "string" || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+const KEY_COOKIE = "lh_key";
+const MAX_BODY = 1024 * 1024; // 1 MB: plenty for any request the app makes
+
+const keyPage = () =>
+  new NextResponse(
+    "<!doctype html><meta charset=utf-8><title>LifeHarness</title><body style=\"font:15px system-ui;margin:3rem;max-width:36rem;color:#ddd;background:#141414\"><h1 style=\"font-size:20px\">Open LifeHarness with its key</h1><p>This LifeHarness only opens with the key it was started with, so other people using this computer can't read your plan. Open the link printed in the terminal where you ran <code>npm run dev</code>: it ends with <code>?key=…</code>.</p>",
+    { status: 403, headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'" } },
+  );
+
 export function proxy(req: NextRequest) {
   const host = (req.headers.get("host") ?? "").toLowerCase();
   const extra = (process.env.LIFEHARNESS_ALLOW_HOSTS ?? "")
@@ -46,8 +63,26 @@ export function proxy(req: NextRequest) {
     .filter(Boolean);
   if (!LOOPBACK.test(host) && !extra.includes(host)) return deny("LifeHarness only answers requests from this computer.");
 
+  // The desktop shell sends its per-launch secret as a header. In the browser, the key from the start
+  // link (scripts/next.mjs) is swapped for a cookie on first visit. Either one, or nothing gets in.
   const secret = process.env.LIFEHARNESS_API_SECRET;
-  if (secret && req.nextUrl.pathname !== "/api/health" && req.headers.get("x-lifeharness-secret") !== secret) return deny("Forbidden.");
+  if (secret && req.nextUrl.pathname !== "/api/health") {
+    if (!same(req.headers.get("x-lifeharness-secret"), secret) && !same(req.cookies.get(KEY_COOKIE)?.value, secret)) {
+      const key = req.nextUrl.searchParams.get("key");
+      if (req.method === "GET" && same(key, secret)) {
+        const clean = req.nextUrl.clone();
+        clean.searchParams.delete("key");
+        const res = NextResponse.redirect(clean, 303);
+        res.cookies.set(KEY_COOKIE, secret, { httpOnly: true, sameSite: "strict", path: "/" });
+        return res;
+      }
+      if (req.method === "GET" && !req.nextUrl.pathname.startsWith("/api/") && (req.headers.get("accept") ?? "").includes("text/html")) return keyPage();
+      return deny("Forbidden.");
+    }
+  }
+
+  const length = Number(req.headers.get("content-length") ?? 0);
+  if (length > MAX_BODY) return new NextResponse("Request too large.", { status: 413 });
 
   if (!SAFE.has(req.method)) {
     const site = req.headers.get("sec-fetch-site");

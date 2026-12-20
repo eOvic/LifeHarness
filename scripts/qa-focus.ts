@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { _electron as electron } from "playwright-core";
+import { webKey } from "./web-key";
 
 const arg = (name: string) => {
   const i = process.argv.indexOf(name);
@@ -35,7 +36,7 @@ const electronBin = exe ?? path.join(process.cwd(), "node_modules", "electron", 
 const app = await electron.launch({
   executablePath: electronBin,
   args: [...(exe ? [] : [path.join(process.cwd(), "electron", "main.cjs")]), ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
-  env: { ...process.env, LIFEHARNESS_DATA_DIR: data, XDG_CONFIG_HOME: config, ...(dev ? { LIFEHARNESS_DEV_URL: dev } : {}) } as Record<string, string>,
+  env: { ...process.env, LIFEHARNESS_DATA_DIR: data, XDG_CONFIG_HOME: config, ...(dev ? { LIFEHARNESS_DEV_URL: dev, LIFEHARNESS_DEV_SECRET: webKey(data) } : {}) } as Record<string, string>,
   timeout: 60_000,
 });
 try {

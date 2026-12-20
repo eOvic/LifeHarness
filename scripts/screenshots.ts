@@ -2,6 +2,7 @@
 //   npm run shots -- [--base http://localhost:3210] [--out shots] [--pages /start,/today]
 import fs from "node:fs";
 import { chromium } from "playwright-core";
+import { keyHeaders } from "./web-key";
 
 const argv = process.argv.slice(2);
 const opt = (k: string, d: string) => {
@@ -18,7 +19,7 @@ const session = state.chats[0]?.id;
 const pages = opt("pages", ["/start", session ? `/session/${session}` : "", "/today", "/week", "/review", "/map", "/settings"].filter(Boolean).join(",")).split(",");
 
 const browser = await chromium.launch({ executablePath: chrome, headless: true });
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+const page = await browser.newPage({ ...keyHeaders(), viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 const errors: string[] = [];
 page.on("pageerror", (e) => errors.push(`${page.url()}: ${e.message}`));
 page.on("console", (m) => m.type() === "error" && errors.push(`${page.url()}: console: ${m.text()}`));
