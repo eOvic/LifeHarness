@@ -6,6 +6,8 @@
 // LifeHarness has the real result: a profile update, a drafted plan, or a person's answer.
 // Adapted from LearnHarness's tool bridge (src/agent/claude-code/tool-bridge.ts in
 // https://github.com/amosblomqvist/learnharness, by Amos Blomqvist, AGPL-3.0-only).
+// Modified 2026-12-20: LearnHarness's onCancel fix ported (a call Claude Code cancelled is reported,
+// so its streamed intent can never be admitted later).
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -40,7 +42,7 @@ const toResult = (r: ToolResultMessage): CallToolResult => ({
   isError: r.isError,
 });
 
-export async function createToolBridge(tools: Tool[], hooks: { onCall(): void; onError(e: Error): void }): Promise<ToolBridge> {
+export async function createToolBridge(tools: Tool[], hooks: { onCall(): void; onError(e: Error): void; onCancel?(call: BridgeCall): void }): Promise<ToolBridge> {
   const token = Buffer.from(`Bearer ${randomBytes(32).toString("hex")}`);
   const held = new Map<BridgeCall, (r: CallToolResult) => void>();
   const seen = new Set<string>();
@@ -65,14 +67,18 @@ export async function createToolBridge(tools: Tool[], hooks: { onCall(): void; o
     seen.add(id);
     const call: BridgeCall = { id, name: req.params.name, arguments: (req.params.arguments ?? {}) as JsonObject };
     const result = new Promise<CallToolResult>((resolve) => {
-      const cancel = () => settle({ content: [{ type: "text", text: "Cancelled." }], isError: true });
+      const cancel = () => {
+        if (settle({ content: [{ type: "text", text: "Cancelled." }], isError: true })) hooks.onCancel?.(call);
+      };
       const settle = (r: CallToolResult) => {
-        if (!held.delete(call)) return;
+        if (!held.delete(call)) return false;
         extra.signal.removeEventListener("abort", cancel);
         resolve(r);
+        return true;
       };
       held.set(call, settle);
       extra.signal.addEventListener("abort", cancel, { once: true });
+      if (extra.signal.aborted) cancel();
     });
     hooks.onCall();
     return result;

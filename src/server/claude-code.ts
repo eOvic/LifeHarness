@@ -22,6 +22,10 @@
 //     process stays alive meanwhile, so the conversation continues natively. After 10 idle minutes,
 //     a restart or any change of model/prompt/tools/environment, the next call starts a fresh
 //     process that replays the history as labelled text.
+// Modified 2026-12-20: bug fixes ported from LearnHarness (permission mode pinned, dropped-stream
+// retries, unparseable tool input, version strings, choosing among several installs, a block's first
+// text, MCP names in replays, unreadable output, refusal reasons, more install locations, MCP
+// cancellation, our own environment variables kept from the CLI).
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -84,18 +88,31 @@ const isFile = (p: string) => {
 // Found and fixed on a Windows PC: Claude Code is claude.exe there (Anthropic's installer, WinGet,
 // Scoop, Bun) or an npm/pnpm/yarn claude.cmd shim. No shell is ever used, so a shim is resolved to the
 // program it starts (resolveShim) instead of being run through cmd.exe.
+/** The first Claude Code found (claudeCodeStatus looks at all of them). */
 export function findClaude(): ClaudeCommand | undefined {
+  for (const cmd of claudeCandidates()) return cmd;
+  return undefined;
+}
+
+/** An install root from the environment, if it is absolute (and on Windows has a drive): never relative to the server's folder. */
+const installRoot = (root: string | undefined, fallback: string) =>
+  root && path.isAbsolute(root) && !(path.sep === "\\" && path.parse(root).root.length <= 1) ? root : fallback;
+
+/** Every Claude Code on PATH or in a known install folder, in that order, each once. */
+function* claudeCandidates(): Generator<ClaudeCommand> {
   const home = os.homedir();
   const win = isWindows();
   const names = win ? ["claude.exe", "claude.cmd"] : ["claude"];
   const npmPrefix = process.env.npm_config_prefix;
+  const npmDir = npmPrefix || path.join(process.env.APPDATA || path.join(home, "AppData", "Roaming"), "npm"); // npm i -g
   const known = win
     ? [
         path.join(home, ".local", "bin"), // Anthropic's installer (PowerShell)
         path.join(home, ".claude", "local"),
-        npmPrefix || path.join(process.env.APPDATA || path.join(home, "AppData", "Roaming"), "npm"), // npm i -g
-        path.join(process.env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "Microsoft", "WinGet", "Links"),
-        path.join(home, "scoop", "shims"),
+        npmDir,
+        path.join(npmDir, "node_modules", "@anthropic-ai", "claude-code", "bin"), // the claude.exe npm's shims start
+        path.join(installRoot(process.env.LOCALAPPDATA, path.join(home, "AppData", "Local")), "Microsoft", "WinGet", "Links"),
+        path.join(installRoot(process.env.SCOOP, path.join(home, "scoop")), "shims"),
         path.join(home, ".bun", "bin"),
       ]
     : [
@@ -107,21 +124,25 @@ export function findClaude(): ClaudeCommand | undefined {
         "/usr/bin",
         path.join(home, ".nix-profile", "bin"),
         ...(process.env.USER ? [path.join("/etc/profiles/per-user", process.env.USER, "bin")] : []),
+        "/run/current-system/sw/bin", // NixOS system packages
       ];
   const candidates = process.env.LIFEHARNESS_CLAUDE_BIN
     ? [process.env.LIFEHARNESS_CLAUDE_BIN]
     : [...pathDirs(), ...known].flatMap((d) => names.map((n) => path.resolve(/*turbopackIgnore: true*/ d, n)));
+  const seen = new Set<string>();
   for (const c of candidates) {
+    const key = win ? c.toLowerCase() : c;
+    if (seen.has(key)) continue;
+    seen.add(key);
     try {
       fs.accessSync(/*turbopackIgnore: true*/ c, fs.constants.X_OK);
       if (!fs.statSync(/*turbopackIgnore: true*/ c).isFile()) continue;
       const cmd = win ? (/\.(cmd|bat)$/i.test(c) ? resolveShim(c) : { file: c, pre: [] }) : withInterpreter(c);
-      if (cmd) return cmd;
+      if (cmd) yield cmd;
     } catch {
       /* not here */
     }
   }
-  return undefined;
 }
 
 /** Claude Code installed with npm is a script (`#!/usr/bin/env node`), and its interpreter must be on PATH.
@@ -166,21 +187,33 @@ function resolveShim(shim: string, depth = 0): ClaudeCommand | undefined {
   }
 }
 
-const atLeast = (v: number[], min: number[]) => {
-  const i = v.findIndex((p, k) => p !== min[k]);
-  return i === -1 || v[i] > min[i];
+const compare = (v: number[], w: number[]) => {
+  const i = v.findIndex((p, k) => p !== w[k]);
+  return i === -1 ? 0 : v[i] - w[i];
 };
 
-const g = globalThis as unknown as { __lhClaudeStatus?: ClaudeCodeStatus & { at: number } };
+/** Claude Code's version (first three parts), or null. Some installs print `claude 2.1.300` or `2.1.300.1`. */
+export function parseVersion(out: string): number[] | null {
+  const m = /^(?:claude )?(\d+)\.(\d+)\.(\d+)(?:\.\d+)?(?: \(Claude Code\))?$/.exec(out.trim());
+  const v = m?.slice(1).map(Number);
+  return v && v.every(Number.isSafeInteger) ? v : null;
+}
 
-export async function claudeCodeStatus(force = false): Promise<ClaudeCodeStatus> {
-  const cached = g.__lhClaudeStatus;
+// The status and the program it was checked on: runs start exactly that one. The program stays here
+// on the server; the status itself carries only a version, never a path.
+const g = globalThis as unknown as { __lhClaudeInstall?: { status: ClaudeCodeStatus; cmd?: ClaudeCommand; at: number } };
+
+async function claudeInstall(force = false): Promise<{ status: ClaudeCodeStatus; cmd?: ClaudeCommand }> {
+  const cached = g.__lhClaudeInstall;
   if (!force && cached && Date.now() - cached.at < 60_000) return cached;
   const base = { version: null, minimumVersion: MINIMUM_VERSION };
-  let status: ClaudeCodeStatus = { ...base, state: "not-found" };
-  const cmd = findClaude();
-  if (cmd) {
-    status = { ...base, state: "unchecked" };
+  const min = MINIMUM_VERSION.split(".").map(Number);
+  let found: { status: ClaudeCodeStatus; cmd?: ClaudeCommand } = { status: { ...base, state: "not-found" } };
+  let newest: { status: ClaudeCodeStatus; cmd: ClaudeCommand; v: number[] } | undefined;
+  // An old npm `claude` early on PATH mustn't hide a current one further on: the first that is new
+  // enough wins, else the newest.
+  for (const cmd of claudeCandidates()) {
+    found = { status: { ...base, state: "unchecked" } };
     try {
       const out = await new Promise<string>((resolve, reject) =>
         execFile(/*turbopackIgnore: true*/ cmd.file, [...cmd.pre, "--version"], { cwd: os.tmpdir(), env: { ...childEnv(), ...cmd.env }, timeout: 5000, killSignal: "SIGKILL", maxBuffer: 4096, windowsHide: true }, (e, so) =>
@@ -188,17 +221,25 @@ export async function claudeCodeStatus(force = false): Promise<ClaudeCodeStatus>
         ),
       );
       // Keep only a version: never arbitrary CLI output or a path.
-      const m = /^(\d+)\.(\d+)\.(\d+)(?: \(Claude Code\))?$/.exec(out.trim());
-      if (m) {
-        const v = m.slice(1).map(Number);
-        status = { ...base, version: v.join("."), state: atLeast(v, MINIMUM_VERSION.split(".").map(Number)) ? "ok" : "update-required" };
+      const v = parseVersion(out);
+      if (!v) continue;
+      if (compare(v, min) >= 0) {
+        found = { status: { ...base, version: v.join("."), state: "ok" }, cmd };
+        newest = undefined;
+        break;
       }
+      if (!newest || compare(v, newest.v) > 0) newest = { status: { ...base, version: v.join("."), state: "update-required" }, cmd, v };
     } catch {
-      /* unchecked */
+      /* unchecked: try the next one */
     }
   }
-  g.__lhClaudeStatus = { ...status, at: Date.now() };
-  return status;
+  if (newest) found = { status: newest.status, cmd: newest.cmd };
+  g.__lhClaudeInstall = { ...found, at: Date.now() };
+  return found;
+}
+
+export async function claudeCodeStatus(force = false): Promise<ClaudeCodeStatus> {
+  return { ...(await claudeInstall(force)).status };
 }
 
 // ---- models ------------------------------------------------------------------------------------
@@ -206,6 +247,7 @@ const MODELS = [
   { id: "sonnet", name: "Claude Sonnet" },
   { id: "opus", name: "Claude Opus" },
   { id: "haiku", name: "Claude Haiku" },
+  { id: "fable", name: "Claude Fable" },
 ];
 
 export function claudeCodeModels(): Model<Api>[] {
@@ -230,7 +272,7 @@ export function claudeCodeModels(): Model<Api>[] {
 /** Claude Code's environment: yours, minus what LifeHarness itself put there. */
 export function childEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  delete env.LIFEHARNESS_API_SECRET; // the desktop app's own request secret
+  for (const k of Object.keys(env)) if (k.startsWith("LIFEHARNESS_")) delete env[k]; // ours (the request secret, data folders…)
   delete env.ELECTRON_RUN_AS_NODE; // how the desktop app runs this server
   env.MCP_TOOL_TIMEOUT = String(TOOL_TIMEOUT_MS);
   env.CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT = String(TOOL_TIMEOUT_MS);
@@ -257,6 +299,8 @@ export function launchArgs(o: { model: string; effort: string; systemPromptFile:
     "--settings", JSON.stringify({ disableAllHooks: true, outputStyle: "default", env: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" } }),
     "--disable-slash-commands",
     "--no-session-persistence",
+    // Your settings' permissions.defaultMode (plan, acceptEdits…) would otherwise apply here too.
+    "--permission-mode", "default",
     "--permission-prompts", "none",
     ...(o.allowedTools.length ? ["--allowedTools", o.allowedTools.join(",")] : []),
   ];
@@ -272,9 +316,13 @@ You run inside the LifeHarness app. LifeHarness's tools are the mcp__${BRIDGE_NA
 
 const textOf = (c: string | { type: string; text?: string }[]) => (typeof c === "string" ? c : c.map((x) => (x.type === "text" ? (x.text ?? "") : "")).join("\n"));
 
-export function replayContent(messages: Message[]): { type: "text"; text: string }[] {
+/** `tools`: the tools this process offers. Calls to those are labelled with their MCP names, the names
+ *  the model must use, so it doesn't copy a bare name from the history (a rejected call and a retry). */
+export function replayContent(messages: Message[], tools: string[] = []): { type: "text"; text: string }[] {
   const conv = messages.filter((m) => m.role !== "system");
   if (conv.length === 1 && conv[0].role === "user") return [{ type: "text", text: textOf(conv[0].content) }];
+  const exposed = new Set(tools);
+  const label = (name: string) => (exposed.has(name) ? `${MCP_PREFIX}${name}` : name);
   const blocks: { type: "text"; text: string }[] = [];
   for (const m of conv) {
     if (m.role === "user") blocks.push({ type: "text", text: `[person]\n${textOf(m.content)}` });
@@ -282,11 +330,11 @@ export function replayContent(messages: Message[]): { type: "text"; text: string
       const parts: string[] = [];
       for (const c of m.content) {
         if (c.type === "text" && c.text.trim()) parts.push(`[coach]\n${c.text.trim()}`);
-        if (c.type === "toolCall") parts.push(`[coach called ${c.name}] ${JSON.stringify(c.arguments)}`);
+        if (c.type === "toolCall") parts.push(`[coach called ${label(c.name)}] ${JSON.stringify(c.arguments)}`);
       }
       if (parts.length) blocks.push({ type: "text", text: parts.join("\n\n") });
     } else if (m.role === "toolResult") {
-      blocks.push({ type: "text", text: `[result of ${m.toolName}${m.isError ? " · error" : ""}]\n${textOf(m.content)}` });
+      blocks.push({ type: "text", text: `[result of ${label(m.toolName)}${m.isError ? " · error" : ""}]\n${textOf(m.content)}` });
     }
   }
   return blocks;
@@ -309,87 +357,130 @@ function visible(messages: Message[]): unknown[] {
 
 // ---- Claude Code's stream-json, as events ----------------------------------------------------------
 type Usage = { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+type StopDetails = { category?: string; explanation?: string };
 export type CliEvent =
   | { type: "messageStart"; usage: Usage; model?: string; id?: string }
-  | { type: "blockStart"; index: number; kind: "text" | "thinking" | "toolUse"; id?: string; name?: string }
+  | { type: "blockStart"; index: number; kind: "text" | "thinking" | "toolUse"; id?: string; name?: string; text?: string }
   | { type: "textDelta"; index: number; text: string }
   | { type: "thinkingDelta"; index: number; thinking: string }
   | { type: "toolInputDelta"; index: number; json: string }
   | { type: "blockStop"; index: number }
-  | { type: "messageDelta"; stopReason?: string; usage: Usage }
+  | { type: "messageDelta"; stopReason?: string; stopDetails?: StopDetails; usage: Usage }
   | { type: "messageStop" }
+  /** The stream dropped: the CLI gave up on this partial message and retries (or answers without streaming). */
+  | { type: "messageAbandoned" }
   | { type: "assistantError"; error: string; text: string }
+  | { type: "assistantRefusal"; stopDetails?: StopDetails }
   | { type: "resultError"; text: string }
+  | { type: "resultSuccess" }
   | { type: "toolResults"; ids: string[] }
   | { type: "limit"; message: string };
 
-const usageOf = (u: Record<string, number> | undefined): Usage => ({
-  input: u?.input_tokens,
-  output: u?.output_tokens,
-  cacheRead: u?.cache_read_input_tokens,
-  cacheWrite: u?.cache_creation_input_tokens,
-});
+const obj = (x: unknown): Record<string, unknown> | undefined => (typeof x === "object" && x !== null && !Array.isArray(x) ? (x as Record<string, unknown>) : undefined);
+const str = (x: unknown) => (typeof x === "string" ? x : undefined);
+const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : undefined);
+
+const usageOf = (raw: unknown): Usage => {
+  const u = obj(raw);
+  return { input: num(u?.input_tokens), output: num(u?.output_tokens), cacheRead: num(u?.cache_read_input_tokens), cacheWrite: num(u?.cache_creation_input_tokens) };
+};
+
+function stopDetailsOf(raw: unknown): StopDetails | undefined {
+  const d = obj(raw);
+  const category = str(d?.category)?.trim();
+  const explanation = str(d?.explanation)?.trim();
+  if (!category && !explanation) return undefined;
+  return { ...(category ? { category } : {}), ...(explanation ? { explanation } : {}) };
+}
 
 export function parseCliLine(raw: string): CliEvent | null {
-  let e: Record<string, unknown>;
+  let parsed: unknown;
   try {
-    e = JSON.parse(raw);
+    parsed = JSON.parse(raw);
   } catch {
     return null;
   }
+  const e = obj(parsed);
+  if (!e) return null;
   if (e.parent_tool_use_id != null) return null; // subagent traffic (we offer no Agent tool)
   if (e.type === "stream_event") {
-    const ev = e.event as Record<string, unknown>;
-    const index = ev.index as number;
+    const ev = obj(e.event);
+    if (!ev) return null;
+    // The CLI closes a stream it is about to retry with a synthetic message_stop marked this way.
+    if (ev.type === "message_stop" && e.abandoned_blocks) return { type: "messageAbandoned" };
+    const index = num(ev.index);
     switch (ev.type) {
       case "message_start": {
-        const m = ev.message as { usage?: Record<string, number>; model?: string; id?: string };
-        return { type: "messageStart", usage: usageOf(m.usage), model: m.model, id: m.id };
+        const m = obj(ev.message);
+        return { type: "messageStart", usage: usageOf(m?.usage), model: str(m?.model), id: str(m?.id) };
       }
       case "content_block_start": {
-        const b = ev.content_block as { type: string; id?: string; name?: string };
+        const b = obj(ev.content_block);
+        if (!b || index === undefined) return null;
         const kind = b.type === "tool_use" ? "toolUse" : b.type === "thinking" ? "thinking" : b.type === "text" ? "text" : null;
-        return kind ? { type: "blockStart", index, kind, id: b.id, name: b.name } : null;
+        if (!kind) return null;
+        // A text or thinking block can start with its first words already in it.
+        const text = kind === "text" ? str(b.text) : kind === "thinking" ? str(b.thinking) : undefined;
+        return { type: "blockStart", index, kind, id: str(b.id), name: str(b.name), ...(text ? { text } : {}) };
       }
       case "content_block_delta": {
-        const d = ev.delta as { type: string; text?: string; thinking?: string; partial_json?: string };
-        if (d.type === "text_delta") return { type: "textDelta", index, text: d.text ?? "" };
-        if (d.type === "thinking_delta") return { type: "thinkingDelta", index, thinking: d.thinking ?? "" };
-        if (d.type === "input_json_delta") return { type: "toolInputDelta", index, json: d.partial_json ?? "" };
+        const d = obj(ev.delta);
+        if (!d || index === undefined) return null;
+        if (d.type === "text_delta") return { type: "textDelta", index, text: str(d.text) ?? "" };
+        if (d.type === "thinking_delta") return { type: "thinkingDelta", index, thinking: str(d.thinking) ?? "" };
+        if (d.type === "input_json_delta") return { type: "toolInputDelta", index, json: str(d.partial_json) ?? "" };
         return null;
       }
       case "content_block_stop":
-        return { type: "blockStop", index };
-      case "message_delta":
-        return { type: "messageDelta", stopReason: (ev.delta as { stop_reason?: string })?.stop_reason ?? undefined, usage: usageOf(ev.usage as Record<string, number>) };
+        return index === undefined ? null : { type: "blockStop", index };
+      case "message_delta": {
+        const d = obj(ev.delta);
+        const stopDetails = stopDetailsOf(d?.stop_details);
+        return { type: "messageDelta", stopReason: str(d?.stop_reason), ...(stopDetails ? { stopDetails } : {}), usage: usageOf(ev.usage) };
+      }
       case "message_stop":
         return { type: "messageStop" };
     }
     return null;
   }
-  if (e.type === "assistant" && typeof e.error === "string") {
-    const content = ((e.message as { content?: { type: string; text?: string }[] })?.content ?? []).map((c) => c.text ?? "").join(" ");
-    return { type: "assistantError", error: e.error, text: content.trim() };
+  if (e.type === "assistant") {
+    const m = obj(e.message);
+    if (typeof e.error === "string") {
+      const content = (Array.isArray(m?.content) ? m.content : []).map((c) => str(obj(c)?.text) ?? "").join(" ");
+      return { type: "assistantError", error: e.error, text: content.trim() };
+    }
+    if (m?.stop_reason !== "refusal") return null;
+    const stopDetails = stopDetailsOf(m.stop_details);
+    return stopDetails ? { type: "assistantRefusal", stopDetails } : { type: "assistantRefusal" };
   }
   if (e.type === "user") {
-    const content = (e.message as { content?: unknown })?.content;
-    const ids = Array.isArray(content) ? content.flatMap((c: { type?: string; tool_use_id?: string }) => (c?.type === "tool_result" && c.tool_use_id ? [c.tool_use_id] : [])) : [];
+    const content = obj(e.message)?.content;
+    const ids = Array.isArray(content) ? content.flatMap((x) => (obj(x)?.type === "tool_result" && str(obj(x)?.tool_use_id) ? [obj(x)!.tool_use_id as string] : [])) : [];
     return ids.length ? { type: "toolResults", ids } : null;
   }
-  if (e.type === "result" && e.is_error === true) {
+  if (e.type === "result" && e.is_error !== true) return { type: "resultSuccess" };
+  if (e.type === "result") {
     const errors = Array.isArray(e.errors) ? (e.errors as unknown[]).map(String).join("; ") : "";
     return { type: "resultError", text: String(e.result ?? "") || errors || `Claude Code ended with ${String(e.subtype ?? "an error")}.` };
   }
   if (e.type === "rate_limit_event") {
-    const info = e.rate_limit_info as { status?: string; resetsAt?: number; rateLimitType?: string } | undefined;
+    const info = obj(e.rate_limit_info) as { status?: string; resetsAt?: number; rateLimitType?: string } | undefined;
     if (info?.status !== "rejected") return null;
-    const at = info.resetsAt ? new Date(info.resetsAt * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "later";
-    return { type: "limit", message: `Claude Code reports your Claude usage limit is reached (${(info.rateLimitType ?? "current").replace("_", "-")} window); it resets ${at}.` };
+    const at = typeof info.resetsAt === "number" ? new Date(info.resetsAt * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }) : "later";
+    return { type: "limit", message: `Claude Code reports your Claude usage limit is reached (${(str(info.rateLimitType) ?? "current").replace("_", "-")} window); it resets ${at}.` };
   }
   return null;
 }
 
 const STOP: Record<string, AssistantMessage["stopReason"]> = { end_turn: "stop", stop_sequence: "stop", pause_turn: "stop", tool_use: "toolUse", max_tokens: "length", refusal: "error" };
+
+const NO_STOP_REASON = "Claude Code ended its reply without saying why. Try again.";
+const NOT_STREAMED = "Claude Code finished without streaming its reply. Try again.";
+
+function refusalMessage(d?: StopDetails): string {
+  if (!d?.category && !d?.explanation) return "Claude declined to continue this conversation.";
+  return `Claude declined${d.category ? ` (${d.category})` : ""}${d.explanation ? `: ${d.explanation}` : ""}`;
+}
 
 // ---- one pi stream ----------------------------------------------------------------------------------
 class Turn {
@@ -398,6 +489,15 @@ class Turn {
   private building = new Map<number, { call: ToolCall; json: string }>();
   intents: ToolCall[] = [];
   skippedBare = false;
+  /** A harness tool call whose input isn't JSON: Claude Code rejects it itself and the model retries. */
+  skippedUnparsed = false;
+  /** The CLI dropped the last message and hasn't started its retry yet. */
+  awaitingRetry = false;
+  /** Where the current CLI message began, so a dropped attempt can be rolled back. */
+  private mark: { content: number; stopReason: AssistantMessage["stopReason"] } = { content: 0, stopReason: "pending" };
+  private messageOpen = false;
+  private refused = false;
+  private refusal?: StopDetails;
   private started = false;
   finished = false;
 
@@ -407,7 +507,8 @@ class Turn {
     private harness: Set<string>,
   ) {
     const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
-    this.out = { role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id, usage: zero, stopReason: "stop", timestamp: Date.now() };
+    // "pending" until Claude Code says why the message ended: a message without a reason isn't a clean answer.
+    this.out = { role: "assistant", content: [], api: model.api, provider: model.provider, model: model.id, usage: zero, stopReason: "pending", timestamp: Date.now() };
   }
 
   get waitingForAdmission() {
@@ -417,9 +518,16 @@ class Turn {
   handle(e: CliEvent) {
     if (this.finished) return;
     const out = this.out;
+    // A refusal is final: let its message close, but never move on to another one.
+    if (this.refused && (e.type === "messageStart" || e.type === "messageAbandoned" || e.type === "resultError" || e.type === "resultSuccess")) return this.finish();
     switch (e.type) {
       case "messageStart":
         this.skippedBare = false;
+        this.skippedUnparsed = false;
+        this.awaitingRetry = false;
+        this.messageOpen = true;
+        this.refusal = undefined;
+        this.mark = { content: out.content.length, stopReason: out.stopReason };
         this.intents = [];
         if (e.model) out.responseModel = e.model;
         this.usage(e.usage);
@@ -428,13 +536,15 @@ class Turn {
       case "blockStart": {
         const at = out.content.length;
         if (e.kind === "text") {
-          out.content.push({ type: "text", text: "" });
+          out.content.push({ type: "text", text: e.text ?? "" });
           this.blocks.set(e.index, at);
           this.stream.push({ type: "text_start", contentIndex: at, partial: out });
+          if (e.text) this.stream.push({ type: "text_delta", contentIndex: at, delta: e.text, partial: out });
         } else if (e.kind === "thinking") {
-          out.content.push({ type: "thinking", thinking: "" });
+          out.content.push({ type: "thinking", thinking: e.text ?? "" });
           this.blocks.set(e.index, at);
           this.stream.push({ type: "thinking_start", contentIndex: at, partial: out });
+          if (e.text) this.stream.push({ type: "thinking_delta", contentIndex: at, delta: e.text, partial: out });
         } else {
           const name = e.name ?? "";
           if (!name.startsWith(MCP_PREFIX)) {
@@ -477,7 +587,10 @@ class Turn {
             const args = b.json ? JSON.parse(b.json) : {};
             b.call.arguments = args && typeof args === "object" && !Array.isArray(args) ? args : {};
           } catch {
-            b.call.arguments = {};
+            // Claude Code rejects input that isn't JSON itself (never sends it to the bridge) and the
+            // model retries: not an intent, and no reason to fail the turn.
+            this.skippedUnparsed = true;
+            return;
           }
           this.intents.push(b.call);
           return;
@@ -492,24 +605,61 @@ class Turn {
       }
       case "messageDelta":
         this.usage(e.usage);
-        if (e.stopReason) {
+        if (e.stopDetails) this.refusal = { ...this.refusal, ...e.stopDetails };
+        if (this.refused) {
+          out.errorMessage = refusalMessage(this.refusal);
+        } else if (e.stopReason) {
           out.stopReason = STOP[e.stopReason] ?? "error";
-          if (e.stopReason === "refusal") out.errorMessage = "Claude declined to continue this conversation.";
+          if (e.stopReason === "refusal") out.errorMessage = refusalMessage(this.refusal);
           else if (!STOP[e.stopReason]) out.errorMessage = `Claude Code stopped for an unexpected reason (${e.stopReason}).`;
         }
         return;
       case "messageStop":
+        this.messageOpen = false;
         // A tool call is an intent, not permission to run: the process admits only calls that reach
         // the bridge. A final answer finishes here.
         if (out.stopReason !== "toolUse") this.finish();
         return;
+      case "messageAbandoned":
+        // The stream dropped: forget this attempt, the CLI streams the whole message again.
+        this.messageOpen = false;
+        out.content.splice(this.mark.content);
+        out.stopReason = this.mark.stopReason;
+        delete out.errorMessage;
+        this.refusal = undefined;
+        this.blocks.clear();
+        this.building.clear();
+        this.intents = [];
+        this.skippedBare = false;
+        this.skippedUnparsed = false;
+        this.awaitingRetry = true;
+        return;
       case "assistantError":
         this.fail(e.error === "authentication_failed" ? NOT_SIGNED_IN : e.text || e.error, "error");
+        return;
+      case "assistantRefusal":
+        if (e.stopDetails) this.refusal = { ...this.refusal, ...e.stopDetails };
+        this.refused = true;
+        out.stopReason = "error";
+        out.errorMessage = refusalMessage(this.refusal);
+        // Within a streamed message, wait for its end; a reply that wasn't streamed has none.
+        if (!this.messageOpen) this.finish();
         return;
       case "resultError":
         this.fail(/not (logged|signed) in|\/login/i.test(e.text) ? NOT_SIGNED_IN : e.text, "error");
         return;
+      case "resultSuccess":
+        // The turn is still open, so Claude Code answered without streaming (its fallback after a
+        // dropped stream), in a form LifeHarness doesn't read.
+        this.fail(NOT_STREAMED, "error");
+        return;
     }
+  }
+
+  /** Claude Code exited: a refusal still says why, anything else is a failure. */
+  endOnClose(message: string) {
+    if (this.refused) this.finish();
+    else this.fail(message, "error");
   }
 
   admit(calls: ToolCall[]) {
@@ -540,7 +690,9 @@ class Turn {
 
   private finish() {
     const r = this.out.stopReason;
-    if (r === "error" || r === "aborted" || r === "pending") return this.fail(this.out.errorMessage ?? "Claude Code returned no usable answer.", "error");
+    if (this.finished) return;
+    if (r === "pending") return this.fail(this.out.errorMessage ?? NO_STOP_REASON, "error");
+    if (r === "error" || r === "aborted") return this.fail(this.out.errorMessage ?? "Claude Code returned no usable answer.", "error");
     this.finished = true;
     this.stream.push({ type: "done", reason: r === "toolUse" ? "toolUse" : r === "length" ? "length" : "stop", message: this.out });
   }
@@ -576,6 +728,7 @@ class ClaudeProcess {
   private intents: ToolCall[] = [];
   private sourceComplete = false;
   private admitted: BridgeCall[] = [];
+  private cancelled = new Set<string>();
   private stderr = "";
   private limit?: string;
   private stopping = false;
@@ -601,7 +754,14 @@ class ClaudeProcess {
     this.child.stderr.setEncoding("utf8");
     this.child.stderr.on("data", (d: string) => (this.stderr = (this.stderr + d).slice(-16_000)));
     this.child.stdin.on("error", () => {});
-    readline.createInterface({ input: this.child.stdout }).on("line", (l) => this.onLine(l));
+    readline.createInterface({ input: this.child.stdout }).on("line", (l) => {
+      // A line that breaks the handler must end this turn, not throw inside the server.
+      try {
+        this.onLine(l);
+      } catch {
+        this.fail("Claude Code sent output LifeHarness couldn't read. Try again, or update Claude Code.");
+      }
+    });
     this.setSignal(signal);
     // stdin stays open: the process lives on while tool calls wait for their results.
     if (!this.stopping) this.child.stdin.write(`${firstLine}\n`);
@@ -656,7 +816,12 @@ class ClaudeProcess {
 
   /** Only authenticated bridge calls that match their streamed intent ever run. */
   flushAdmissions() {
-    if (this.stopping || this.turn.finished || !this.sourceComplete) return;
+    if (this.stopping || this.turn.finished) return;
+    if (this.turn.awaitingRetry && this.bridge.pending().length) {
+      this.fail("Claude Code called a tool from a reply it didn't stream. Try again.");
+      return;
+    }
+    if (!this.sourceComplete) return;
     const pending = this.bridge.pending();
     if (!pending.length) return;
     const calls: ToolCall[] = [];
@@ -680,6 +845,12 @@ class ClaudeProcess {
   fail(message: string) {
     this.turn.fail(message, "error");
     this.kill();
+  }
+
+  /** Claude Code cancelled a call it had made: what's already admitted stays, but a waiting intent can never be admitted now. */
+  cancelCall(call: BridgeCall) {
+    this.cancelled.add(call.id);
+    this.intents = this.intents.filter((i) => i.id !== call.id);
   }
 
   kill(now = false) {
@@ -731,12 +902,13 @@ class ClaudeProcess {
     }
     if (e.type === "messageStop" && this.turn.waitingForAdmission) {
       const intents = this.turn.intents;
-      if (!intents.length && this.turn.skippedBare) return; // the model will retry with the right name
+      // Calls Claude Code rejects itself (a bare name, input that isn't JSON): the model will retry.
+      if (!intents.length && (this.turn.skippedBare || this.turn.skippedUnparsed)) return;
       if (!intents.length || new Set(intents.map((i) => i.id)).size !== intents.length) {
         this.fail("Claude Code sent an invalid batch of tool calls.");
         return;
       }
-      this.intents = [...intents];
+      this.intents = intents.filter((i) => !this.cancelled.has(i.id));
       this.sourceComplete = true;
       this.flushAdmissions();
     }
@@ -749,7 +921,7 @@ class ClaudeProcess {
     unregister(this);
     this.signal?.removeEventListener("abort", this.abort);
     const tail = this.stderr.trim().split("\n").pop();
-    this.turn.fail(this.limit ?? (tail ? `Claude Code stopped: ${tail.slice(0, 300)}` : `Claude Code stopped unexpectedly${code === null ? "" : ` (exit ${code})`}.`), "error");
+    this.turn.endOnClose(this.limit ?? (tail ? `Claude Code stopped: ${tail.slice(0, 300)}` : `Claude Code stopped unexpectedly${code === null ? "" : ` (exit ${code})`}.`));
     void this.bridge.close();
     for (const d of this.dirs) fs.rm(/*turbopackIgnore: true*/ d, { recursive: true, force: true }, () => {});
   }
@@ -807,14 +979,14 @@ export function claudeCodeStream(model: Model<Api>, context: Context, options?: 
     const dirs: string[] = [];
     let bridge: ToolBridge | undefined;
     try {
-      const status = await claudeCodeStatus();
-      const cmd = findClaude();
-      if (status.state === "not-found" || !cmd) throw new Error(NOT_INSTALLED);
+      // Start the very program whose version was checked.
+      const { status, cmd } = await claudeInstall();
+      if (status.state === "not-found") throw new Error(NOT_INSTALLED);
       if (status.state === "update-required") throw new Error(`Claude Code ${status.version} is older than LifeHarness needs (${MINIMUM_VERSION}). Update it with: claude update, then retry.`);
-      if (status.state !== "ok") throw new Error("LifeHarness couldn't check Claude Code's version. Check your installation (claude --version), then retry.");
+      if (status.state !== "ok" || !cmd) throw new Error("LifeHarness couldn't check Claude Code's version. Check your installation (claude --version), then retry.");
       if (options?.signal?.aborted) throw new Error("aborted");
       let proc: ClaudeProcess | undefined;
-      bridge = await createToolBridge(tools, { onCall: () => proc?.flushAdmissions(), onError: (e) => proc?.fail(e.message) });
+      bridge = await createToolBridge(tools, { onCall: () => proc?.flushAdmissions(), onError: (e) => proc?.fail(e.message), onCancel: (call) => proc?.cancelCall(call) });
       // Inside the app's own private folder, never the system temp folder (claude-runs.ts).
       const cwd = makeRunDir("lifeharness-claude-cwd-");
       dirs.push(cwd);
@@ -827,7 +999,7 @@ export function claudeCodeStream(model: Model<Api>, context: Context, options?: 
       const args = launchArgs({ model: model.id, effort, systemPromptFile, mcpConfigFile, allowedTools: bridge.allowedTools });
       const child = spawn(/*turbopackIgnore: true*/ cmd.file, [...cmd.pre, ...args], { cwd, env: cmd.env ? { ...env, ...cmd.env } : env, stdio: "pipe", windowsHide: true });
       proc = new ClaudeProcess(child, bridge, dirs, turn, chatId, configuration, structuredClone(visible(messages)), live);
-      proc.start(JSON.stringify({ type: "user", message: { role: "user", content: replayContent(messages) } }), options?.signal);
+      proc.start(JSON.stringify({ type: "user", message: { role: "user", content: replayContent(messages, tools.map((t) => t.name)) } }), options?.signal);
     } catch (e) {
       await bridge?.close();
       for (const d of dirs) fs.rmSync(/*turbopackIgnore: true*/ d, { recursive: true, force: true });
