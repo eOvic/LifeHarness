@@ -29,6 +29,7 @@ npm run seed -- /tmp/demo                     # invented demo data, no model cal
 npm run qa:desktop -- --data /tmp/demo        # drives the packaged app at 1440/960/760 px: console errors, overflow, screenshots
 npx tsx scripts/qa-connections.ts --exe dist-desktop/linux-unpacked/lifeharness   # every connect path; nothing is saved
 npx tsx scripts/qa-reminders.ts --exe dist-desktop/linux-unpacked/lifeharness --data /tmp/demo   # a reminder shown on time, click, tray, start at login (~2 min)
+npx tsx scripts/qa-focus.ts --exe dist-desktop/linux-unpacked/lifeharness --data /tmp/demo       # tray menu, start focus from it, "time's up" buttons mark the block (~1 min)
 npx tsx scripts/readme-shots.ts               # regenerates docs/assets from demo data (needs a desktop build)
 ```
 

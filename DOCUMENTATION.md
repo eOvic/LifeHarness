@@ -163,8 +163,10 @@ Mark each block as you go:
 | **✗** | Skipped |
 
 - **Undo a mark:** click it again.
-- **Catch up:** use the arrows next to the date to mark yesterday.
+- **Catch up:** when blocks from the last 7 days ended without a mark, Today says so. Click **Catch up →** for one sheet listing them all: tap ✓ ½ ✗ on each, or **All ✓** for a whole day. The evening check-in opens it too.
 - **Be honest:** truthful marks are what the weekly review learns from.
+
+**Focus timer.** On the **Now** card, **▶ Start focus** runs a countdown to the end of the block under way. **Stop** asks how it went, with the likely answer highlighted from how much of the block you focused (most of it ✓, a good part ½, little ✗). **+5 min** gives you a little longer. When the time is up, LifeHarness asks the same question. It's a start signal for the blocks you chose yourself, which are the easiest to let slide, and it marks the block in the same step.
 
 The **Now** card in the sidebar always shows your current block and what's next, from any page.
 
@@ -173,6 +175,8 @@ The **Now** card in the sidebar always shows your current block and what's next,
 **Deadlines** are anything due on a date: an exam, homework, an application. Add one on Today with a title and a date, or just mention it to the coach. Today counts them down (amber within a week, red the day before), and LifeHarness reminds you **a week before, the day before and on the day**, at 09:00. Click **✓** when it's handed in. Deadlines also appear as all-day events in Google Calendar sync and in **Export .ics**, with phone alerts a week and a day before.
 
 **Reminders** (desktop app): a notification when each block starts, with its if-then plan, and an evening check-in at 21:30 if some of the day's blocks aren't marked yet. Clicking one opens Today. Blocks you've already marked are skipped.
+- **Buttons on the notifications** (Linux and Windows): **▶ Start focus** or **✗ Skip** when a block starts; **✓ Done**, **½ Half** or **+5 min** when a focus session's time is up. On macOS they need a signed app, so clicking the notification opens Today instead.
+- **The tray icon's menu** shows what's on now and how long is left, what's next, **▶ Start focus**, **Mark** (✓ ½ ✗), the focus countdown with **Stop and mark** and **+5 min**, and **Catch up** when blocks are waiting for a mark. On macOS, the menu bar shows the minutes left while you focus.
 - **When you close the window,** LifeHarness keeps running in the tray (on macOS, the menu bar), so reminders keep coming. Quit from that icon, or with **⌘Q** on a Mac.
 - **To change them, go to Settings → Reminders.** You can get them 5–15 minutes before a block starts, turn on prayer times, move or turn off the check-in, turn off background running, start LifeHarness when you log in, or send a test reminder.
 - **Deadlines** get their own reminders, and your **daily tasks** still to tick are listed in the evening check-in.
