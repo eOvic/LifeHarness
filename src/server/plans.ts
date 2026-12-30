@@ -3,6 +3,7 @@ import { mergeProfile, snapshotOf } from "../core/profile";
 import type { Plan } from "../core/types";
 import { getChat, getPlans, getProfile, saveChat, savePlans, saveProfile } from "./store";
 import { TurnError } from "./agent";
+import { planChanged } from "./day-changes";
 
 export function adoptProposal(chatId: string): Plan {
   const rec = getChat(chatId);
@@ -28,6 +29,7 @@ export function adoptProposal(chatId: string): Plan {
     chatId,
   };
   savePlans([...plans, plan]);
+  planChanged(); // one-day moves made on the old plan go; appointments stay
   rec.proposal = { ...prop, adoptedVersion: version };
   saveChat(rec);
   return plan;

@@ -29,7 +29,7 @@ export function unmarkedBlocks(days: DaySchedule[], tracking: Tracking, today: s
     if (d.date < since || d.date > today || !d.planVersion) continue;
     const marks = tracking[d.date] ?? {};
     for (const b of d.blocks) {
-      if (!b.tracked || b.overlay || marks[b.key]) continue;
+      if (!b.tracked || b.overlay || b.early || marks[b.key]) continue;
       if (d.date === today && b.end > nowMin) continue; // still to come or under way
       if (after && (d.date < after.date || (d.date === after.date && b.end <= after.min))) continue; // let go
       out.push({ date: d.date, key: b.key, title: b.title, start: b.start, end: b.end, category: b.category, core: b.core });

@@ -76,7 +76,7 @@ export function remindersFor(
     }
     if (s.evening) {
       const at = toMin(s.eveningAt);
-      const due = d.blocks.filter((b) => b.tracked && !b.overlay && b.start < at);
+      const due = d.blocks.filter((b) => b.tracked && !b.overlay && !b.early && b.start < at);
       const open = due.filter((b) => !marks[b.key]);
       const tasks = tasksFor(extra.tasks, d.date);
       const openTasks = tasks.filter((t) => !marks[taskKey(t.id)]);

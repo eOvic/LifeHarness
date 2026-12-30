@@ -2,7 +2,7 @@
 // buttons, tray menu): a plan block is done / half / skipped; a daily task ("task:<id>") is done or not.
 import { taskApplies } from "../core/tasks";
 import { weekStartOf } from "../core/time";
-import { TASK_PREFIX, type Mark, type MarkStatus, type Tracking } from "../core/types";
+import { TASK_PREFIX, type Mark, type MarkStatus, type ScheduledBlock, type Tracking } from "../core/types";
 import { scheduleWeek } from "./schedule";
 import { getProfile, getTracking, saveTracking } from "./store";
 
@@ -20,6 +20,12 @@ export interface MarkRequest {
   key: string;
   status: MarkStatus | null;
 }
+
+/** The plan's own length, when that day's was shorter or longer (a lighter day, a rescued one). */
+const fullLength = (b: ScheduledBlock) => {
+  const was = b.changed?.was;
+  return was && was.end - was.start !== b.end - b.start ? { fullMin: was.end - was.start } : {};
+};
 
 /** The most marks one request may set (the catch-up sheet sends a day or a week at once). */
 export const MAX_MARKS = 200;
@@ -50,7 +56,7 @@ export function markBlocks(items: MarkRequest[]): Tracking {
     } else {
       const block = week.days.find((d) => d.date === date)?.blocks.find((b) => b.key === key);
       if (!block) throw new MarkError("No such block that day", 404);
-      planned.push({ date, key, status, mark: { title: block.title, core: block.core, category: block.category } });
+      planned.push({ date, key, status, mark: { title: block.title, core: block.core, category: block.category, start: block.start, min: block.end - block.start, ...fullLength(block) } });
     }
   }
   const t = getTracking();

@@ -3,7 +3,7 @@
 // sleep -> fixed commitments -> prayers (optional) -> flexible blocks, with no overlaps.
 // Anything that doesn't fit is reported (with the reason) instead of silently squeezed in.
 import { prayerTimes, PRAYER_LABEL } from "./prayer";
-import { addDays, dayOf, fmt, isHM, toMin, weekDays } from "./time";
+import { addDays, dayOf, fmt, isHM, toMin } from "./time";
 import {
   CATEGORIES,
   type BlockSpec,
@@ -63,7 +63,7 @@ function overlaps(a: Interval, b: Interval): boolean {
   return a[0] < b[1] && b[0] < a[1];
 }
 
-function freeIntervals(busy: Interval[], lo: number, hi: number): Interval[] {
+export function freeIntervals(busy: Interval[], lo: number, hi: number): Interval[] {
   const out: Interval[] = [];
   let cur = lo;
   for (const [s, e] of [...busy].sort((x, y) => x[0] - y[0])) {
@@ -130,7 +130,6 @@ export function buildWeek(input: ScheduleInput, weekStartDate: string): WeekSche
   };
 
   // ---- skeleton days: sleep, fixed, prayers --------------------------------------------
-  const order = weekDays(snapshot.weekStart ?? "mon");
   const days: DayCtx[] = [];
   for (let i = 0; i < 7; i++) {
     const date = addDays(weekStartDate, i);
@@ -282,7 +281,7 @@ export function buildWeek(input: ScheduleInput, weekStartDate: string): WeekSche
 
     let wanted: number;
     if (block.days?.length) {
-      const idx = [...new Set(block.days)].map((d) => order.indexOf(d)).filter((i) => i >= 0);
+      const idx = [...new Set(block.days)].map((d) => days.findIndex((x) => x.day === d)).filter((i) => i >= 0); // by the dates' own weekdays
       wanted = idx.length;
       idx.forEach(tryDay);
     } else {
@@ -309,16 +308,21 @@ export function buildWeek(input: ScheduleInput, weekStartDate: string): WeekSche
   // ---- finish ---------------------------------------------------------------------------------
   const out: DaySchedule[] = days.map((d) => {
     d.blocks.sort((a, b) => a.start - b.start || a.end - b.end);
-    const solid = d.blocks.filter((b) => b.source !== "sleep" && !b.overlay);
-    for (let i = 1; i < solid.length; i++) {
-      if (solid[i].start < solid[i - 1].end) {
-        d.warnings.push(`${d.date}: "${solid[i - 1].title}" overlaps "${solid[i].title}" at ${fmt(solid[i].start)}`);
-      }
-    }
+    d.warnings.push(...overlapWarnings(d.date, d.blocks));
     const { busy: _b, anchors: _a, ...rest } = d;
     return rest;
   });
   return { start: weekStartDate, days: out, unplaced, stats: weekStats(out), warnings: [...weekWarnings] };
+}
+
+/** Blocks (sorted by start) that overlap, in words. */
+export function overlapWarnings(date: string, blocks: ScheduledBlock[]): string[] {
+  const solid = blocks.filter((b) => b.source !== "sleep" && !b.overlay);
+  const out: string[] = [];
+  for (let i = 1; i < solid.length; i++) {
+    if (solid[i].start < solid[i - 1].end) out.push(`${date}: "${solid[i - 1].title}" overlaps "${solid[i].title}" at ${fmt(solid[i].start)}`);
+  }
+  return out;
 }
 
 function freeOf(d: DayCtx): number {
@@ -329,6 +333,7 @@ function freeOf(d: DayCtx): number {
 function sortBlocks(blocks: BlockSpec[], warnings: Set<string>): BlockSpec[] {
   const energyRank = { high: 0, medium: 1, low: 2 } as const;
   const key = (b: BlockSpec) => [
+    b.at ? 0 : 1, // where the person put it themselves
     b.after || b.before ? 0 : 1,
     b.core ? 0 : 1,
     b.priority ?? 2,
@@ -344,7 +349,7 @@ function sortBlocks(blocks: BlockSpec[], warnings: Set<string>): BlockSpec[] {
   // Topological pass for block:<id> anchors.
   const ids = new Set(sorted.map((b) => b.id));
   const deps = (b: BlockSpec) =>
-    [b.after?.ref, b.before?.ref]
+    (b.at ? [] : [b.after?.ref, b.before?.ref])
       .filter((r): r is string => typeof r === "string")
       .map((r) => (r.startsWith("block:") ? r.slice(6) : r))
       .filter((r) => ids.has(r) && r !== b.id);
@@ -378,6 +383,17 @@ function anchorOf(ctx: DayCtx, ref: string): Interval | undefined {
   return undefined;
 }
 
+/** How far a block with a chosen time (`at`) may sit from it on a day when something is in the way. */
+const NEAR = 90;
+
+/** The start nearest to `prefer` with `dur` free minutes between lo and hi, or null. */
+function nearestStart(busy: Interval[], lo: number, hi: number, dur: number, prefer: number): number | null {
+  const fits = freeIntervals(busy, lo, hi)
+    .filter(([s, e]) => e - s >= dur)
+    .map(([s, e]) => Math.min(Math.max(prefer, s), e - dur));
+  return fits.sort((a, b) => Math.abs(a - prefer) - Math.abs(b - prefer))[0] ?? null;
+}
+
 /** Place one occurrence of a block on a day. Returns a reason string on failure. */
 function placeOn(ctx: DayCtx, block: BlockSpec, dur: number, peak: Interval): ScheduledBlock | string {
   const key = `block:${block.id}`;
@@ -386,6 +402,12 @@ function placeOn(ctx: DayCtx, block: BlockSpec, dur: number, peak: Interval): Sc
   let lo = ctx.wake;
   let hi = awakeEnd;
   let latest = false;
+  if (isHM(block.at)) {
+    const at = toMin(block.at);
+    const start = nearestStart(ctx.busy, Math.max(lo, at - NEAR), Math.min(hi, at + NEAR + dur), dur, at);
+    if (start == null) return `nothing free for ${dur} min within ${NEAR} min of ${block.at}`;
+    return put(ctx, block, start, start + dur);
+  }
 
   if (!block.after && !block.before) {
     const w = block.window ?? "any";
@@ -430,6 +452,11 @@ function placeOn(ctx: DayCtx, block: BlockSpec, dur: number, peak: Interval): Sc
     start = fits[0][0];
     end = start + dur;
   }
+  return put(ctx, block, start, end);
+}
+
+function put(ctx: DayCtx, block: BlockSpec, start: number, end: number): ScheduledBlock {
+  const key = `block:${block.id}`;
   const category = normalizeCategory(block.category);
   const sb: ScheduledBlock = {
     key,
@@ -451,7 +478,7 @@ function placeOn(ctx: DayCtx, block: BlockSpec, dur: number, peak: Interval): Sc
   return sb;
 }
 
-function weekStats(days: DaySchedule[]): WeekSchedule["stats"] {
+export function weekStats(days: DaySchedule[]): WeekSchedule["stats"] {
   let awake = 0;
   let scheduled = 0;
   const byCategory: Partial<Record<Category, number>> = {};
@@ -500,7 +527,7 @@ export function validateBlocks(blocks: BlockSpec[], fixedIds: string[], goalIds:
     if (!b.title) errs.push(`block "${b.id}": missing title`);
     if (!(b.durationMin > 0)) errs.push(`block "${b.id}": durationMin must be > 0`);
     if (b.category && !(b.category in CATEGORIES)) errs.push(`block "${b.id}": unknown category "${b.category}"`);
-    for (const t of [b.earliest, b.latest]) if (t != null && !isHM(t)) errs.push(`block "${b.id}": bad time "${t}"`);
+    for (const t of [b.at, b.earliest, b.latest]) if (t != null && !isHM(t)) errs.push(`block "${b.id}": bad time "${t}"`);
     if (b.after && !anchorOk(b.after.ref)) errs.push(`block "${b.id}": unknown anchor "${b.after.ref}"`);
     if (b.before && !anchorOk(b.before.ref)) errs.push(`block "${b.id}": unknown anchor "${b.before.ref}"`);
     if (b.goalId && goalIds.length && !goalIds.includes(b.goalId)) errs.push(`block "${b.id}": unknown goalId "${b.goalId}"`);

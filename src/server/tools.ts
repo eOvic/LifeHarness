@@ -6,6 +6,7 @@ import { buildWeek, validateBlocks } from "../core/scheduler";
 import { fmt, fmtDuration, nowIn, weekStartOf } from "../core/time";
 import { CATEGORY_KEYS, DAYS, HORIZONS, PRAYERS, type BlockSpec, type Goal, type WeekSchedule } from "../core/types";
 import { PRAYER_METHODS } from "../core/prayer";
+import { followProfile } from "./schedule";
 import { getProfile, saveProfile, type ChatRecord, type Phase } from "./store";
 
 // ---------------------------------------------------------------------------- schemas
@@ -71,6 +72,9 @@ const blockSchema = obj(
     durationMin: num(),
     days: arr(day, "Exact days, only when the day matters"),
     timesPerWeek: num("1-7; spread automatically (workdays first). Default 7 = daily."),
+    at: str("HH:MM. Only a time the person chose themselves (they dragged the block there or asked for that exact time). Keep it when you revise a plan that has it; never choose one for them."),
+    minMin: num("Minutes of the small version that still counts, for a bad day (the plan's 'rescue' and 'lighter day' use it). Set it for core blocks, from what they told you."),
+    stretchMin: num("Minutes of the long version, for a day with extra room (optional)"),
     window: enm(["peak", "morning", "midday", "afternoon", "evening", "any"]),
     earliest: hm,
     latest: hm,
@@ -270,8 +274,11 @@ export async function execUpdateProfile(args: ProfilePatch): Promise<ToolOutcome
     }
   }
   saveProfile(profile);
+  // A new city, sleep time or exam moves the plan in force from today on, without a re-plan.
+  const moved = followProfile();
+  if (moved) notes.push("The adopted plan now follows this from today on (earlier days are unchanged); they don't need a new plan for it.");
   // Deadlines go to the Google calendar (all-day events with phone reminders): send them now.
-  if (args.deadlines || args.remove?.deadlines) void import("./google-calendar").then((g) => g.syncSoon()).catch(() => {});
+  if (moved || args.deadlines || args.remove?.deadlines) void import("./google-calendar").then((g) => g.syncSoon()).catch(() => {});
   return {
     text: [`Saved: ${changes.join("; ") || "no changes"}.`, ...notes, openStrands()].join("\n"),
     detail: changes.join("; "),

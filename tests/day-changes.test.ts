@@ -1,0 +1,260 @@
+// One-day changes: moving, letting go, adding, lighter days and "Rescue my day". The rules (pure),
+// then the server side: preview, apply, undo, every week, and what a new plan does to them.
+import fs from "node:fs";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.hoisted(() => {
+  const dir = process.getBuiltinModule("node:fs").mkdtempSync(process.getBuiltinModule("node:path").join(process.getBuiltinModule("node:os").tmpdir(), "lh-days-"));
+  process.env.LIFEHARNESS_DATA_DIR = dir;
+});
+import { addBlock, applyDayChange, clearDay, dropBlock, moveBlock, rescueDay, sizeDay, type DayInput } from "@/src/core/day-changes";
+import { buildWeek } from "@/src/core/scheduler";
+import { addDays, fmt } from "@/src/core/time";
+import type { BlockSpec, DaySchedule, Mark, Plan, Profile } from "@/src/core/types";
+import { applyChange, planChange, planChanged } from "@/src/server/day-changes";
+import { adoptProposal } from "@/src/server/plans";
+import { followProfile, scheduleDay, scheduleWeek, weekReportFor } from "@/src/server/schedule";
+import { nowState } from "@/src/server/focus";
+import * as store from "@/src/server/store";
+import { undoLast } from "@/src/server/undo";
+import { markBlock } from "@/src/server/track";
+import { undoFresh, startFresh } from "@/src/server/fresh";
+
+afterAll(() => fs.rmSync(process.env.LIFEHARNESS_DATA_DIR!, { recursive: true, force: true }));
+
+const MON = "2026-12-28";
+const profile: Profile = {
+  timezone: "UTC",
+  weekStart: "mon",
+  sleep: { bed: "22:00", wake: "06:00" },
+  fixed: [{ id: "class", title: "Class", days: ["mon"], start: "12:00", end: "13:00", category: "class", travelMin: 15 }],
+};
+const specs: BlockSpec[] = [
+  { id: "code", title: "Coding", category: "deep", durationMin: 90, earliest: "08:00", latest: "09:30", core: true, priority: 1 },
+  { id: "read", title: "Reading", category: "learn", durationMin: 60, earliest: "10:00", latest: "11:00", priority: 2 },
+  { id: "walk", title: "Walk", category: "health", durationMin: 40, earliest: "17:00", latest: "17:40", priority: 3 },
+  { id: "plan", title: "Plan tomorrow", category: "admin", durationMin: 20, earliest: "21:30", latest: "21:50", core: true },
+];
+const monday = (): DaySchedule => buildWeek({ snapshot: profile, plan: { version: 1, blocks: specs } }, MON).days[0];
+const input = (from = 0, over: Partial<DayInput> = {}): DayInput => ({ base: monday(), day: monday(), from, specs, at: "2026-12-28T00:00:00Z", ...over });
+const at = (d: DaySchedule, id: string) => {
+  const b = d.blocks.find((x) => x.key === id || x.key === `block:${id}`);
+  return b ? `${fmt(b.start)}-${fmt(b.end)}` : null;
+};
+const mark = (status: Mark["status"]): Mark => ({ status, at: "", title: "", core: true, category: "deep" });
+
+describe("changing one day (rules)", () => {
+  it("moves a block; what stood there makes room; the stored change reproduces the day", () => {
+    const p = moveBlock(input(), "block:read", 480);
+    expect(at(p.day, "read")).toBe("08:00-09:00");
+    expect(at(p.day, "code")).toBe("09:00-10:30"); // nearest free time to its own
+    expect(p.effects.map((e) => `${e.title} ${e.kind}`)).toEqual(["Reading moved", "Coding moved"]);
+    expect(applyDayChange(monday(), JSON.parse(JSON.stringify(p.change)))).toEqual(p.day);
+    // and back again: no difference from the plan is stored
+    const back = moveBlock({ ...input(), day: p.day }, "block:code", 480);
+    expect(moveBlock({ ...input(), day: back.day }, "block:read", 600).change).toBeNull();
+  });
+
+  it("refuses to move onto a class, over something marked, or a marked block, and says what is free", () => {
+    expect(() => moveBlock(input(), "block:read", 720)).toThrow(/Class \(12:00–13:00\).*nearest free time is 1[0-3]:/);
+    expect(() => moveBlock(input(0, { marks: { "block:code": mark("done") } }), "block:read", 500)).toThrow(/overlaps Coding/);
+    expect(() => moveBlock(input(0, { marks: { "block:read": mark("done") } }), "block:read", 900)).toThrow(/already marked/);
+    expect(() => moveBlock(input(), "sleep:0", 900)).toThrow(/can't be moved/);
+  });
+
+  it("an appointment stays even over a class (with a warning) and pushes the plan's own blocks", () => {
+    const visit = { key: "once:x", title: "Dentist", category: "personal" as const, start: 600, end: 740 };
+    const p = addBlock(input(), visit, true);
+    expect(at(p.day, "once:x")).toBe("10:00-12:20");
+    expect(p.warnings.join()).toMatch(/Overlaps .*Class/);
+    expect(p.day.blocks.find((b) => b.key === "block:read")!.start >= 740 || p.day.blocks.find((b) => b.key === "block:read")!.end <= 600).toBe(true);
+    // a later move can't push the appointment away
+    expect(() => moveBlock({ ...input(), day: p.day }, "block:walk", 610)).toThrow(/Dentist/);
+  });
+
+  it("letting a class go takes its travel too, and lists it", () => {
+    const p = dropBlock(input(), "fixed:class");
+    expect(p.day.blocks.some((b) => b.key.startsWith("travel:") || b.key === "fixed:class")).toBe(false);
+    expect(p.day.letGo?.map((b) => b.title)).toEqual(["Class"]);
+    const m = moveBlock(input(), "fixed:class", 840);
+    expect(["travel:class:pre", "fixed:class", "travel:class:post"].map((k) => at(m.day, k))).toEqual(["13:45-14:00", "14:00-15:00", "15:00-15:15"]);
+  });
+
+  it("a lighter day shortens what is still to come; the usual size brings it back", () => {
+    const p = sizeDay(input(590, { specs: specs.map((s) => (s.id === "walk" ? { ...s, minMin: 10 } : s)) }), "min");
+    expect(at(p.day, "code")).toBe("08:00-09:30"); // over by now
+    expect(at(p.day, "read")).toBe("10:00-10:30");
+    expect(at(p.day, "walk")).toBe("17:00-17:10");
+    expect(sizeDay({ ...input(590), day: p.day }, "normal").change).toBeNull();
+    expect(at(sizeDay(input(590), "stretch").day, "read")).toBe("10:00-11:30");
+  });
+
+  it("clears a day but keeps the class and what is marked", () => {
+    const p = clearDay(input(0, { marks: { "block:code": mark("done") } }));
+    expect(p.day.blocks.filter((b) => b.source !== "sleep" && b.source !== "fixed").map((b) => b.key)).toEqual(["block:code"]);
+  });
+});
+
+describe("rescue my day (rules)", () => {
+  it("brings the missed blocks back, keeps the class and the marked, and touches nothing before now", () => {
+    const p = rescueDay(input(14 * 60, { marks: { "block:read": mark("done") } }), "normal");
+    const code = p.day.blocks.find((b) => b.key === "block:code")!;
+    expect(code.start).toBeGreaterThanOrEqual(14 * 60 + 5);
+    expect(code.end - code.start).toBe(90);
+    expect(at(p.day, "read")).toBe("10:00-11:00"); // marked: stays
+    expect(at(p.day, "plan")).toBe("21:30-21:50"); // still ahead: keeps its time
+    expect(at(p.day, "fixed:class")).toBe("12:00-13:00");
+    expect(p.day.warnings).toEqual([]);
+  });
+
+  it("shortens everything together before letting anything go, then lets the least important go", () => {
+    const evening = rescueDay(input(19 * 60), "normal"); // 3 h left for 3.5 h of blocks
+    const lens = evening.day.blocks.filter((b) => b.source === "block").map((b) => b.end - b.start);
+    expect(lens).toHaveLength(4);
+    expect(lens.reduce((a, b) => a + b)).toBeLessThanOrEqual(0.7 * 180);
+    const late = rescueDay(input(20 * 60 + 50), "normal"); // about an hour
+    expect(late.day.blocks.find((b) => b.key === "block:code")).toBeTruthy(); // core
+    expect(late.day.letGo?.map((b) => b.title)).toContain("Walk");
+    expect(late.day.blocks.filter((b) => b.source === "block").every((b) => b.start >= 20 * 60 + 50 && b.end <= 22 * 60)).toBe(true);
+  });
+
+  it("low energy uses the small versions; the block being focused on is left alone", () => {
+    const low = rescueDay(input(14 * 60), "low");
+    const code = low.day.blocks.find((b) => b.key === "block:code")!;
+    expect(code.end - code.start).toBe(45);
+    const kept = rescueDay(input(8 * 60 + 30, { keep: ["block:code"] }), "low");
+    expect(at(kept.day, "code")).toBe("08:00-09:30");
+  });
+
+  it("never overlaps, whatever the time and energy", () => {
+    for (let now = 360; now < 1310; now += 35)
+      for (const e of ["low", "normal", "high"] as const) {
+        const p = rescueDay(input(now), e);
+        expect(p.day.warnings, `${fmt(now)} ${e}`).toEqual([]);
+        expect(applyDayChange(monday(), p.change)).toEqual(p.day);
+      }
+  });
+});
+
+// ---- the server ----------------------------------------------------------------------------------------
+const noon = (date: string, hm = "12:00") => new Date(`${date}T${hm}:00Z`);
+const plan = (over: Partial<Plan> = {}): Plan => ({ version: 1, createdAt: "2026-12-01T00:00:00Z", adoptedAt: "2026-12-01T00:00:00Z", approach: "", goals: [], blocks: specs, snapshot: structuredClone(profile), ...over });
+
+describe("changing one day (saved)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: noon(MON, "09:45") });
+    store.saveProfile(structuredClone(profile));
+    store.savePlans([plan()]);
+    store.saveTracking({});
+    store.saveDayChanges({});
+    store.writeJson("undo.json", []);
+    store.writeJson("focus.json", null);
+  });
+  afterAll(() => vi.useRealTimers());
+
+  it("a preview saves nothing; applying shows everywhere; undo restores", () => {
+    planChange({ do: "move", date: MON, key: "block:read", start: 600 + 240 });
+    expect(store.getDayChanges()).toEqual({});
+    const done = applyChange({ do: "move", date: MON, key: "block:read", start: 840, end: 870 });
+    expect(at(scheduleWeek().days[0], "read")).toBe("14:00-14:30");
+    expect(at(scheduleWeek().days[1], "read")).toBe("10:00-11:00"); // only that day
+    markBlock(MON, "block:read", "done");
+    expect(store.getTracking()[MON]["block:read"]).toMatchObject({ start: 840, min: 30, fullMin: 60 });
+    markBlock(MON, "block:read", null);
+    expect(undoLast("nope")).toBeNull();
+    expect(undoLast(done.undo.id)?.label).toMatch(/Reading/);
+    expect(at(scheduleWeek().days[0], "read")).toBe("10:00-11:00");
+  });
+
+  it("moves to another day, and pauses a block over several days in one undo step", () => {
+    const tue = addDays(MON, 1);
+    applyChange({ do: "drop", date: tue, key: "block:read" });
+    applyChange({ do: "move", date: MON, key: "block:read", toDate: tue, start: 900 });
+    expect([at(scheduleDay(MON).day, "read"), at(scheduleDay(tue).day, "read")]).toEqual([null, "15:00-16:00"]);
+    markBlock(MON, "block:walk", "done");
+    const p = applyChange({ do: "drop", date: MON, key: "block:walk", until: addDays(MON, 6) });
+    expect(p.days).toHaveLength(6); // Monday's is already marked
+    undoLast();
+    expect(at(scheduleDay(tue).day, "walk")).toBe("17:00-17:40");
+    expect(() => planChange({ do: "drop", date: addDays(MON, -1), key: "block:walk" })).toThrow(/Past days/);
+  });
+
+  it("every week: a new version from today with the chosen time; past days and undo intact", () => {
+    vi.setSystemTime(noon(addDays(MON, 2)));
+    const wed = addDays(MON, 2);
+    const p = applyChange({ do: "move", date: wed, key: "block:read", start: 900, every: true });
+    expect(p.plan?.version).toBe(2);
+    expect(at(scheduleDay(MON).day, "read")).toBe("10:00-11:00");
+    expect(at(scheduleDay(addDays(wed, 7)).day, "read")).toBe("15:00-16:00");
+    expect(scheduleDay(wed).day.blocks.find((b) => b.key === "block:code")?.early).toBeUndefined(); // the plan before had it: still asked
+    undoLast();
+    expect(store.getPlans()).toHaveLength(1);
+    expect(() => planChange({ do: "move", date: addDays(MON, 7), key: "block:read", start: 720, every: true })).toThrow(/Class is there/);
+  });
+
+  it("a new plan drops one-day moves from today on, but keeps appointments and past days; undoing a fresh start brings them back", () => {
+    applyChange({ do: "add", date: addDays(MON, 1), title: "Dentist", start: 900, end: 960 });
+    applyChange({ do: "move", date: addDays(MON, 1), key: "block:read", start: 1080 });
+    startFresh({});
+    expect(store.getDayChanges()[addDays(MON, 1)]).toMatchObject({ added: [{ title: "Dentist" }] });
+    expect(store.getDayChanges()[addDays(MON, 1)].moved).toBeUndefined();
+    undoFresh();
+    expect(store.getDayChanges()[addDays(MON, 1)].moved).toEqual({ "block:read": { start: 1080, end: 1140 } });
+    planChanged("2027-01-01");
+    expect(store.getDayChanges()[addDays(MON, 1)].moved).toBeDefined(); // past by then
+  });
+});
+
+describe("the plan follows real life", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: noon(addDays(MON, 1)) });
+    store.saveProfile(structuredClone(profile));
+    store.savePlans([plan()]);
+    store.saveTracking({});
+    store.saveDayChanges({});
+  });
+  afterAll(() => vi.useRealTimers());
+
+  it("a new exam or bedtime shows from today on, without a re-plan; earlier days don't change", () => {
+    const thu = addDays(MON, 3);
+    store.saveProfile({ ...profile, sleep: { bed: "21:00", wake: "05:00" }, fixed: [...profile.fixed!, { id: "exam", title: "Exam", days: ["thu"], start: "10:00", end: "12:00", from: thu, until: thu }] });
+    expect(followProfile()).toBe(true);
+    expect(followProfile()).toBe(false); // nothing new
+    const w = scheduleWeek();
+    expect(at(w.days[3], "fixed:exam")).toBe("10:00-12:00");
+    expect(w.days.map((d) => d.wake)).toEqual([360, 300, 300, 300, 300, 300, 300]);
+    store.saveProfile({ ...profile, sleep: { bed: "23:00", wake: "07:00" } });
+    followProfile();
+    expect(store.getPlans()[0].updates).toHaveLength(1); // one a day
+    expect(store.getPlans()).toHaveLength(1);
+  });
+
+  it("changing the first day of the week moves nothing", () => {
+    const days = (start?: string) => Object.fromEntries(scheduleWeek(start).days.map((d) => [d.date, d.blocks.map((b) => `${b.key} ${b.start}`)]));
+    store.savePlans([plan({ blocks: [...specs, { id: "run", title: "Run", category: "health", durationMin: 45, days: ["sat", "mon", "wed"] }, { id: "swim", title: "Swim", category: "health", durationMin: 30, timesPerWeek: 2 }] })]);
+    const before = { ...days(MON), ...days(addDays(MON, 7)) };
+    store.saveProfile({ ...profile, weekStart: "sat" });
+    const past = scheduleWeek(addDays(MON, -2));
+    expect(past.days[2].blocks.map((b) => `${b.key} ${b.start}`)).toEqual(before[MON]);
+    expect(past.unplaced).toEqual([]);
+    followProfile();
+    const after = { ...days(addDays(MON, -2)), ...days(addDays(MON, 5)) };
+    expect(after[MON]).toEqual(before[MON]);
+    for (const d of scheduleWeek().days) expect(d.blocks.some((b) => b.key === "block:run"), d.date).toBe(["sat", "mon", "wed"].includes(d.day));
+  });
+
+  it("the day a first plan is adopted, what had already started isn't asked about", () => {
+    store.savePlans([]);
+    const c = store.newChat("onboarding");
+    c.proposal = { toolCallId: "t", proposedAt: "", approach: "", goals: [], blocks: specs, preview: scheduleWeek() };
+    store.saveChat(c);
+    adoptProposal(c.id);
+    expect(nowState().unmarked).toEqual([]);
+    expect(weekReportFor().unmarked).toBe(0);
+    const tue = addDays(MON, 1);
+    markBlock(tue, "block:code", "done"); // done anyway? it counts
+    expect(weekReportFor().marked).toBe(1);
+    vi.setSystemTime(noon(tue, "18:00"));
+    expect(nowState().unmarked.map((u) => u.title)).toEqual(["Walk"]);
+  });
+});

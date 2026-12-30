@@ -44,6 +44,9 @@ export function dayOf(date: string): Day {
   return DAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
 }
 
+/** A real date written YYYY-MM-DD (not 2026-02-31). */
+export const isDate = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
+
 export function daysBetween(a: string, b: string): number {
   const [y1, m1, d1] = parts(a);
   const [y2, m2, d2] = parts(b);
@@ -54,12 +57,6 @@ export function daysBetween(a: string, b: string): number {
 export function weekStartOf(date: string, weekStart: Day = "mon"): string {
   const back = (DAYS.indexOf(dayOf(date)) - DAYS.indexOf(weekStart) + 7) % 7;
   return addDays(date, -back);
-}
-
-/** The 7 weekday names in order, starting at weekStart. */
-export function weekDays(weekStart: Day = "mon"): Day[] {
-  const i = DAYS.indexOf(weekStart);
-  return [...DAYS.slice(i), ...DAYS.slice(0, i)];
 }
 
 export function systemTimezone(): string {

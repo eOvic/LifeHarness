@@ -5,7 +5,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Message } from "@earendil-works/pi-ai";
 import { systemTimezone } from "../core/time";
-import type { BlockSpec, Goal, Plan, Profile, Tracking, WeekSchedule } from "../core/types";
+import type { BlockSpec, DayChanges, Goal, Plan, Profile, Tracking, WeekSchedule } from "../core/types";
 import type { ReminderSettings } from "../core/reminders";
 import { isWindows } from "./platform";
 
@@ -156,6 +156,10 @@ export function currentPlan(): Plan | null {
 // ---- tracking -------------------------------------------------------------------------------
 export const getTracking = () => readJson<Tracking>("tracking.json", {});
 export const saveTracking = (t: Tracking) => writeJson("tracking.json", t);
+
+// ---- one-day changes (src/server/day-changes.ts) ------------------------------------------------
+export const getDayChanges = () => readJson<DayChanges>("day-changes.json", {});
+export const saveDayChanges = (c: DayChanges) => writeJson("day-changes.json", c);
 
 // ---- chats ------------------------------------------------------------------------------------
 export type ChatKind = "onboarding" | "review" | "replan";

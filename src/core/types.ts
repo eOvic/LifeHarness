@@ -43,6 +43,12 @@ export interface Goal {
   /** Self-efficacy 0-100: how sure they are they can do it. */
   confidence?: number;
   status?: "active" | "paused" | "done" | "dropped";
+  /** Measurable progress (optional): "10" "pages". What's logged counts from `progressFrom`; a goal
+   *  for the week counts the current week only. */
+  target?: number;
+  unit?: string;
+  /** YYYY-MM-DD the target was set: progress and pace are measured from here. */
+  progressFrom?: string;
 }
 
 export const PRAYERS = ["fajr", "sunrise", "dhuhr", "asr", "maghrib", "isha"] as const;
@@ -172,6 +178,10 @@ export interface Deadline {
 
 /** Tracking key of a daily task (block keys never start with it). */
 export const TASK_PREFIX = "task:";
+/** Tracking key of a goal's logged amount for a day ("goal:<goalId>", in Mark.amount). */
+export const PROGRESS_PREFIX = "goal:";
+/** Block key of something added to one day only (an appointment): "once:<id>". */
+export const ONCE_PREFIX = "once:";
 
 export interface IfThen {
   id: string;
@@ -198,9 +208,16 @@ export interface BlockSpec {
   category: Category;
   goalId?: string;
   durationMin: number;
+  /** The small version that still counts, for a bad day (default: half, at least 10 minutes). */
+  minMin?: number;
+  /** The long version, for a day with room (default: one and a half times). */
+  stretchMin?: number;
   /** Exact days. Otherwise timesPerWeek (default: every day). */
   days?: Day[];
   timesPerWeek?: number;
+  /** "HH:MM" the person put it at themselves (dragged on the Week page). It wins over the window and
+   *  the anchors; if something stands there one day, the nearest free time within 90 minutes. */
+  at?: string;
   window?: BlockWindow;
   earliest?: string;
   latest?: string;
@@ -229,6 +246,9 @@ export interface Plan {
   goals: Goal[];
   blocks: BlockSpec[];
   snapshot?: ProfileSnapshot;
+  /** What changed in the person's life since adoption (city, sleep, a new exam), oldest first. Each
+   *  applies from its date on, so earlier days keep the schedule they had. */
+  updates?: { at: string; snapshot: ProfileSnapshot }[];
   chatId?: string;
   /** An empty week from "Start fresh": no blocks until the person plans again. */
   cleared?: boolean;
@@ -252,7 +272,38 @@ export interface ScheduledBlock {
   ifThen?: string;
   /** Sits inside another block (e.g. a prayer break during work); not counted as separate time. */
   overlay?: boolean;
+  /** It started before the plan was adopted that day: it can be marked, but nobody asks about it. */
+  early?: boolean;
+  /** Changed for this day only: the plan's own time, or `once` when it isn't in the plan that day. */
+  changed?: { was?: { start: number; end: number }; once?: boolean };
 }
+
+/** Something on one day that the plan doesn't have there: an appointment, or a block moved in from
+ *  another day. */
+export interface DayBlock {
+  key: string;
+  title: string;
+  category: Category;
+  start: number;
+  end: number;
+  goalId?: string;
+  core?: boolean;
+  tracked?: boolean;
+  note?: string;
+  ifThen?: string;
+}
+
+/** One day's differences from the plan. The plan itself stays as it is. */
+export interface DayChange {
+  at: string;
+  /** Block key -> its time that day (minutes from 00:00). */
+  moved?: Record<string, { start: number; end: number }>;
+  /** Block keys let go that day. */
+  dropped?: string[];
+  added?: DayBlock[];
+}
+/** date -> what differs from the plan */
+export type DayChanges = Record<string, DayChange>;
 
 export interface DaySchedule {
   date: string; // YYYY-MM-DD
@@ -264,6 +315,10 @@ export interface DaySchedule {
   blocks: ScheduledBlock[];
   warnings: string[];
   planVersion?: number;
+  /** Changed for this day only (src/core/day-changes.ts). */
+  changed?: boolean;
+  /** Plan blocks let go that day, with the time they had. */
+  letGo?: { key: string; title: string; start: number; end: number; core: boolean }[];
 }
 
 export interface Unplaced {
@@ -300,6 +355,13 @@ export interface Mark {
   title: string;
   core: boolean;
   category: Category;
+  /** When it was scheduled that day (minutes from 00:00) and for how long. */
+  start?: number;
+  min?: number;
+  /** The plan's own length, when that day's was shorter or longer. */
+  fullMin?: number;
+  /** For "goal:<id>" keys: how much was done that day, in the goal's unit. */
+  amount?: number;
 }
 
 /** date -> block key -> mark */

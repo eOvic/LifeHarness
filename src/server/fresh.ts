@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { snapshotOf } from "../core/profile";
 import type { Plan, Profile } from "../core/types";
+import { planChanged } from "./day-changes";
 import { DATA_DIR, getPlans, getProfile, readJson, saveProfile, savePlans, saveTracking, writeJson } from "./store";
 
 export interface FreshChoice {
@@ -30,6 +31,9 @@ export interface FreshResult {
 }
 
 const FILES = ["profile.json", "plans.json", "tracking.json"] as const;
+/** Kept with them since 0.10; a backup from before has none, and undoing it leaves today's alone. */
+const DAY_CHANGES = "day-changes.json";
+const COPIED = [...FILES, DAY_CHANGES];
 const KEEP_BACKUPS = 5;
 /** fresh-20261220T202333123Z (milliseconds), with -2, -3… if two land in the same millisecond. */
 const BACKUP_NAME = /^fresh-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})?Z(?:-\d+)?$/;
@@ -66,7 +70,7 @@ function backUp(now: Date): string {
       name = `${base}-${i}`;
     }
   }
-  for (const f of FILES) {
+  for (const f of COPIED) {
     const src = path.join(/*turbopackIgnore: true*/ DATA_DIR, f);
     // Read and write (not copyFile, which keeps a source's looser mode): private whatever it was.
     if (fs.existsSync(/*turbopackIgnore: true*/ src)) fs.writeFileSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ dir, f), fs.readFileSync(/*turbopackIgnore: true*/ src), { mode: 0o600, flag: "wx" });
@@ -78,7 +82,7 @@ function backUp(now: Date): string {
     .sort();
   for (const old of all.slice(0, Math.max(0, all.length - KEEP_BACKUPS))) {
     const d = path.join(/*turbopackIgnore: true*/ backupsDir(), old);
-    for (const f of FILES) fs.rmSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ d, f), { force: true });
+    for (const f of COPIED) fs.rmSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ d, f), { force: true });
     fs.rmdirSync(/*turbopackIgnore: true*/ d);
   }
   return name;
@@ -129,6 +133,7 @@ export function startFresh(c: FreshChoice, now = new Date()): FreshResult {
     cleared: true,
   };
   savePlans([...plans, plan]);
+  planChanged(); // one-day moves go with the plan; appointments stay
   return { version, backup, cleared };
 }
 
@@ -137,16 +142,16 @@ export function undoFresh(): { restored: string } | null {
   const last = lastFreshBackup();
   if (!last) return null;
   const dir = path.join(/*turbopackIgnore: true*/ backupsDir(), last.name);
-  for (const f of FILES) {
+  for (const f of COPIED) {
     const src = path.join(/*turbopackIgnore: true*/ dir, f);
     const dst = path.join(/*turbopackIgnore: true*/ DATA_DIR, f);
     if (fs.existsSync(/*turbopackIgnore: true*/ src)) {
       // Through the store's own writer (atomic, private) rather than a raw copy.
       const value = readJson<unknown>(path.join("backups", last.name, f), null);
       if (value !== null) writeJson(f, value);
-    } else fs.rmSync(/*turbopackIgnore: true*/ dst, { force: true }); // it didn't exist before
+    } else if (f !== DAY_CHANGES) fs.rmSync(/*turbopackIgnore: true*/ dst, { force: true }); // it didn't exist before
   }
-  for (const f of FILES) fs.rmSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ dir, f), { force: true });
+  for (const f of COPIED) fs.rmSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ dir, f), { force: true });
   fs.rmdirSync(/*turbopackIgnore: true*/ dir);
   return { restored: last.at };
 }

@@ -1,7 +1,7 @@
 // Weekly tracking report.
 // Score = done 1 · half 0.5 · skipped 0, over MARKED blocks only. Unmarked = started but never ticked.
 import { isTaskKey, taskStats, type TaskStat } from "./tasks";
-import type { Category, DaySchedule, Task, Tracking } from "./types";
+import { PROGRESS_PREFIX, type Category, type DaySchedule, type Task, type Tracking } from "./types";
 
 export interface BlockStat {
   title: string;
@@ -65,7 +65,7 @@ export function weekReport(days: DaySchedule[], tracking: Tracking, today: strin
       const started = d.date < today || (d.date === today && b.start <= nowMin);
       const m = marks[b.key];
       seen.add(b.key);
-      if (!m && !started) continue;
+      if (!m && (!started || b.early)) continue; // still to come, or from before the plan was adopted
       const st = byTitle.get(b.title) ?? { title: b.title, category: b.category, core: b.core, done: 0, half: 0, skip: 0, unmarked: 0, score: null };
       byTitle.set(b.title, st);
       if (!m) {
@@ -83,7 +83,7 @@ export function weekReport(days: DaySchedule[], tracking: Tracking, today: strin
     }
     // Marks whose block no longer exists in the plan still count (the plan may have changed).
     for (const [key, m] of Object.entries(marks)) {
-      if (seen.has(key) || isTaskKey(key)) continue; // daily tasks have their own section
+      if (seen.has(key) || isTaskKey(key) || key.startsWith(PROGRESS_PREFIX)) continue; // these have their own sections
       const st = byTitle.get(m.title) ?? { title: m.title, category: m.category, core: m.core, done: 0, half: 0, skip: 0, unmarked: 0, score: null };
       byTitle.set(m.title, st);
       st[m.status === "skip" ? "skip" : m.status]++;
