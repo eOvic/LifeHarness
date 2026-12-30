@@ -8,8 +8,9 @@ import { fmt, fmtDuration } from "@/src/core/time";
 import { CATEGORIES, type ScheduledBlock, type WeekSchedule } from "@/src/core/types";
 import type { ChatSummary } from "@/src/server/store";
 import { DeleteSessionButton } from "./DeleteSession";
+import { openCommandBar } from "./CommandBar";
 import LogoMark from "./LogoMark";
-import { cx, IconButton, Label } from "./ui";
+import { cx, IconButton, Label, Kbd } from "./ui";
 
 const NAV = [
   { href: "/today", label: "Today", icon: Sun },
@@ -60,6 +61,16 @@ export default function Sidebar({ onToggle, mac }: { onToggle: () => void; mac: 
           <PanelLeftClose />
         </IconButton>
       </div>
+
+      <button
+        type="button"
+        onClick={() => openCommandBar()}
+        data-lh="command-open"
+        className="mx-2 mb-2 flex items-center justify-between rounded-lg border border-line px-3 py-1.5 text-[13.5px] text-muted transition hover:bg-hover hover:text-ink"
+      >
+        Change something…
+        <Kbd>{mac ? "⌘K" : "Ctrl K"}</Kbd>
+      </button>
 
       <nav className="space-y-0.5 px-2 pt-1">
         {NAV.map(({ href, label, icon: Icon }) => {

@@ -1,12 +1,14 @@
 "use client";
 import { CalendarArrowDown, ChevronLeft, ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BlockDialog, BlockEditor, MoveDialog } from "@/components/DayTools";
 import PageHeader from "@/components/PageHeader";
 import { StartFreshButton } from "@/components/StartFresh";
 import { Button, IconButton, Label, Spinner } from "@/components/ui";
 import WeekGrid, { Legend, tint } from "@/components/WeekGrid";
 import { getJson } from "@/lib/api";
+import { editable } from "@/src/core/day-changes";
 import { addDays, fmt, fmtDuration } from "@/src/core/time";
 import { CATEGORIES, type DaySchedule, type Mark, type Plan, type ScheduledBlock, type WeekSchedule } from "@/src/core/types";
 
@@ -17,15 +19,32 @@ export default function WeekPage() {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [sel, setSel] = useState<{ d: DaySchedule; b: ScheduledBlock } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [drop, setDrop] = useState<{ from: string; block: ScheduledBlock; to: { date: string; start: number; end: number } } | null>(null);
+  const [editing, setEditing] = useState<{ date: string; block: ScheduledBlock } | null>(null);
 
+  const shown = useRef<string | undefined>(undefined);
   const load = useCallback((start?: string) => {
+    shown.current = start;
     getJson<Week>(`/api/schedule${start ? `?start=${start}` : ""}`)
-      .then(setWeek)
+      .then((w) => {
+        setWeek(w);
+        // Keep the selection on the same block, with its new time.
+        setSel((s) => {
+          const d = s && w.days.find((x) => x.date === s.d.date);
+          const b = d?.blocks.find((x) => x.key === s!.b.key);
+          return d && b ? { d, b } : null;
+        });
+      })
       .catch((e) => setErr(e.message));
   }, []);
   useEffect(() => {
-    load();
-    getJson<{ plan: Plan | null }>("/api/state").then((s) => setPlan(s.plan)).catch(() => {});
+    const all = () => {
+      load(shown.current);
+      getJson<{ plan: Plan | null }>("/api/state").then((s) => setPlan(s.plan)).catch(() => {});
+    };
+    all();
+    window.addEventListener("lh:refresh", all);
+    return () => window.removeEventListener("lh:refresh", all);
   }, [load]);
 
   if (!week) {
@@ -37,6 +56,9 @@ export default function WeekPage() {
     );
   }
   const goals = Object.fromEntries((plan?.goals ?? []).map((g) => [g.id, g.title]));
+  const specOf = (b: ScheduledBlock) => plan?.blocks.find((x) => `block:${x.id}` === b.key);
+  /** Today and later, and not marked yet: it can still change. */
+  const canChange = (d: DaySchedule, b: ScheduledBlock) => d.date >= week.today && editable(b) && !week.marks[d.date]?.[b.key];
   const isCurrent = week.days.some((d) => d.date === week.today);
   const title = new Date(`${week.start}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
 
@@ -85,7 +107,14 @@ export default function WeekPage() {
               marks={week.marks}
               goalTitles={goals}
               selectedKey={sel ? `${sel.d.date}|${sel.b.key}` : undefined}
-              onSelect={(d, b) => setSel({ d, b })}
+              onSelect={(d, b) => {
+                setSel({ d, b });
+                // Narrow windows have no side panel: open the editor instead.
+                if (window.innerWidth < 1280 && canChange(d, b)) setEditing({ date: d.date, block: b });
+              }}
+              canDrag={canChange}
+              onDrop={(d, block, to) => setDrop({ from: d.date, block, to })}
+              onMenu={(d, b) => canChange(d, b) && setEditing({ date: d.date, block: b })}
             />
             <div className="mt-4 border-t border-line pt-3">
               <Legend days={week.days} />
@@ -113,9 +142,14 @@ export default function WeekPage() {
                     </p>
                   )}
                   {sel.b.note && <p className="mt-2 text-sm text-muted">{sel.b.note}</p>}
+                  {canChange(sel.d, sel.b) && (
+                    <div className="mt-4 border-t border-line pt-3">
+                      <BlockEditor date={sel.d.date} today={week.today} block={sel.b} spec={specOf(sel.b)} />
+                    </div>
+                  )}
                 </div>
               ) : (
-                <p className="text-sm text-muted">Click a block for details.</p>
+                <p className="text-sm text-muted">Click a block for details. Drag it to another time or day, or drag its lower edge to change its length.</p>
               )}
             </div>
             <div className="rounded-xl border border-line p-4">
@@ -147,6 +181,8 @@ export default function WeekPage() {
           </aside>
         </div>
       </div>
+      {drop && <MoveDialog from={drop.from} block={drop.block} to={drop.to} spec={specOf(drop.block)} onClose={() => setDrop(null)} />}
+      {editing && <BlockDialog date={editing.date} today={week.today} block={editing.block} spec={specOf(editing.block)} onClose={() => setEditing(null)} />}
     </>
   );
 }

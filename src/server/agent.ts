@@ -66,7 +66,7 @@ const START: Record<ChatRecord["kind"], string> = {
   onboarding:
     "[[session start: onboarding]] The person just opened LifeHarness for the first time. Greet them in two short sentences (a focused interview of about 15 questions, then a plan for their week they can adopt), then ask your first question.",
   review: "[[session start: weekly review]] The person started their weekly review. The tracking report is in your context. Begin.",
-  replan: "[[session start: re-plan]] The person wants to change their plan. Find out what changed or isn't working (one question), then revise.",
+  replan: "[[session start: re-plan]] The person wants to change their plan. Find out what changed or isn't working (one question), then revise. If all that changed is a fact (their city, sleep times, a commitment, an exam), update_profile is enough: the adopted plan follows it from today on.",
 };
 
 /** A re-plan after "Start fresh": their week is empty because their life changed. */

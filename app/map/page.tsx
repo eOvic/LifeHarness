@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import LifeMap from "@/components/LifeMap";
 import Markdown from "@/components/Markdown";
+import OutcomeProgress from "@/components/OutcomeProgress";
 import PageHeader from "@/components/PageHeader";
 import { refreshSidebar } from "@/components/Shell";
 import { Button, Label, Spinner } from "@/components/ui";
@@ -54,6 +55,7 @@ export default function MapPage() {
               <LifeMap profile={s.profile} strands={s.coverage} />
             </div>
             <aside className="space-y-4">
+              <OutcomeProgress />
               <div className="rounded-xl border border-line p-4">
                 <Label>Current plan</Label>
                 {s.plan ? (

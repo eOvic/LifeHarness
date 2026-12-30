@@ -4,6 +4,8 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { desktop } from "@/lib/desktop";
+import ChangeToast from "./ChangeToast";
+import CommandBar from "./CommandBar";
 import Sidebar from "./Sidebar";
 
 const ShellCtx = createContext<{ sidebarOpen: boolean; toggleSidebar: () => void; mac: boolean }>({ sidebarOpen: true, toggleSidebar: () => {}, mac: false });
@@ -67,6 +69,8 @@ export default function Shell({ children, mac = false }: { children: React.React
       <div className="flex h-dvh overflow-hidden">
         {open && <Sidebar onToggle={toggleSidebar} mac={mac} />}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
+        <CommandBar />
+        <ChangeToast />
       </div>
     </ShellCtx.Provider>
   );

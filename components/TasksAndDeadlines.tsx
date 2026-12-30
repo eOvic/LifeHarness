@@ -147,14 +147,14 @@ export function Deadlines({
         {later > 0 && <li className="lh-mono px-1 pt-1 text-[11px] text-muted">+ {later} later</li>}
       </ul>
       <form
-        className="mt-2 flex gap-1.5"
+        className="mt-2 flex flex-wrap gap-1.5"
         onSubmit={(e) => {
           e.preventDefault();
           add();
         }}
       >
-        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add a deadline…" className={cx(field, "flex-1")} data-lh="deadline-new" />
-        <input type="date" value={date} min={today} onChange={(e) => setDate(e.target.value)} className={cx(field, "w-[140px]")} aria-label="Due date" data-lh="deadline-date" />
+        <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Add a deadline…" className={cx(field, "grow basis-[150px]")} data-lh="deadline-new" />
+        <input type="date" value={date} min={today} onChange={(e) => setDate(e.target.value)} className={cx(field, "w-[140px] grow sm:grow-0 lg:grow")} aria-label="Due date" data-lh="deadline-date" />
         <button type="submit" disabled={!title.trim() || !date} title="Add" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-line text-muted transition hover:border-muted hover:text-ink disabled:opacity-40">
           <Plus className="h-4 w-4" />
         </button>

@@ -37,7 +37,7 @@ Cover these strands in roughly this order. Adapt to the conversation, but cover 
 9. **Capacity edge.** Binary-search what they can sustain:
    - Propose a concrete weekly load for the top goal, such as "4 × 90 min deep work".
    - A confident yes means raise it. Hesitation means lower it.
-   - Pin down the most they'd keep **on a bad week**, and record it in `capacity`.
+   - Pin down the most they'd keep **on a bad week**, and record it in `capacity`. Ask what the small version of the most important one looks like on a bad day ("one page", "20 minutes"): it becomes that block's `minMin`.
 
 ## Precision
 

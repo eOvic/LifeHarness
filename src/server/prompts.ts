@@ -4,11 +4,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { coverageText } from "../core/profile";
-import { reportText } from "../core/report";
+import { patternsText } from "../core/insights";
+import { goalProgress, progressText } from "../core/outcomes";
+import { reportText, weekLabel } from "../core/report";
 import { fmt, nowIn } from "../core/time";
 import type { Plan, Profile } from "../core/types";
-import { weekReportFor, clock } from "./schedule";
-import { currentPlan, getProfile, type ChatRecord, type Phase } from "./store";
+import { reviewFor, reviewStartOf } from "./insights";
+import { clock } from "./schedule";
+import { currentPlan, getProfile, getTracking, type ChatRecord, type Phase } from "./store";
 
 const PROMPTS_DIR = process.env.LIFEHARNESS_PROMPTS_DIR || path.join(process.cwd(), "prompts");
 const PHASE_FILE: Record<Phase, string> = { intake: "intake.md", plan: "planner.md", review: "review.md" };
@@ -55,10 +58,20 @@ export function liveContext(rec: ChatRecord, profile: Profile = getProfile()): s
   const plan = currentPlan();
   if (plan) parts.push(`## Adopted plan (v${plan.version})`, "```json\n" + planText(plan, tz) + "\n```");
   else parts.push("## Adopted plan", "None yet.");
+  const progress = progressText(goalProgress(profile.goals, getTracking(), today, profile.weekStart));
+  if (progress) parts.push("## Goals with a number (what they logged themselves)", progress);
   if (rec.intakeSummary && rec.phase !== "intake") parts.push("## Intake summary", JSON.stringify(rec.intakeSummary, null, 1));
   if (rec.phase === "review") {
-    const r = weekReportFor();
-    parts.push("## This week's tracking report", reportText(r));
+    // The week they were looking at when they started, on every turn: not whatever week it is by now.
+    const r = reviewFor(reviewStartOf(rec));
+    const which = r.start === r.thisWeek ? "the current week, not over yet" : "a past week";
+    parts.push(`## Tracking report for ${weekLabel(r.start)} (${r.start} to ${r.end}, ${which})`, reportText(r));
+    parts.push("## Patterns in their marks (up to 8 weeks, ending with that week)", patternsText(r.insights));
+    if (r.change) parts.push("## The one change their review page suggests", `${r.change.text} (${r.change.why})`);
+  }
+  if (rec.phase === "plan") {
+    const { insights } = reviewFor();
+    if (insights.findings.length) parts.push("## What their record shows", "From their own marks over the last 8 weeks (counts, not causes). Plan with it.", patternsText(insights));
   }
   return parts.join("\n\n");
 }

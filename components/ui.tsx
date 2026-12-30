@@ -102,7 +102,7 @@ export function Segmented<T extends string>({ options, value, onChange, classNam
           aria-selected={o.value === value}
           key={o.value}
           onClick={() => onChange(o.value)}
-          className={cx("flex-1 rounded-md px-3 py-1.5 transition", o.value === value ? "bg-selected text-ink" : "text-muted hover:text-ink")}
+          className={cx("flex-1 whitespace-nowrap rounded-md px-3 py-1.5 transition", o.value === value ? "bg-selected text-ink" : "text-muted hover:text-ink")}
         >
           {o.label}
         </button>
