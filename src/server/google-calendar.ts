@@ -9,7 +9,8 @@
 //   - Stored in <private folder>/google-calendar.json (readable only by you): the client, the tokens, the
 //     calendar's id and the last sync. Never sent to the page, never logged.
 //   - Sync: the next 14 days (src/core/calendar-events.ts). Each event has a stable id and a content hash,
-//     so a sync only writes what changed. Days before today, and events you add yourself, are left alone.
+//     so a sync only writes what changed. Deadlines are all-day events, which go when they're done, removed
+//     or moved away. Days before today, and events you add yourself, are left alone.
 //     Runs after you connect, adopt a plan or change your profile or reminders, every few hours, and on
 //     "Sync now".
 import { createHash, randomBytes } from "node:crypto";
@@ -19,7 +20,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { calendarEvents, type CalendarEvent } from "../core/calendar-events";
 import { reminderSettings } from "../core/reminders";
-import { addDays, zonedToUtc } from "../core/time";
+import { addDays, isDate, nowIn, zonedToUtc } from "../core/time";
 import { privateDir } from "./config-dir";
 import { clock, scheduleDays } from "./schedule";
 import { getProfile, getSettings, replaceFile } from "./store";
@@ -295,11 +296,27 @@ export function desiredEvents(): { events: CalendarEvent[]; from: string; to: st
   return { events: calendarEvents(days, { tz, from: today, to, reminders: reminderSettings(getSettings().reminders), deadlines }), from: today, to, tz };
 }
 
+/** An event as Google lists it (only what a sync reads). */
+interface Listed {
+  id: string;
+  start?: { date?: string; dateTime?: string };
+  extendedProperties?: { private?: { lh?: string; lhHash?: string } };
+}
+
+/** The day one of our events is on, or null when that can't be told (then it's left alone). A block's key
+ *  starts with its date; a deadline's ("deadline:<id>") doesn't, as its date can change: ask the event. */
+function dayOfEvent(key: string, start: Listed["start"], tz: string): string | null {
+  if (!key.startsWith("deadline:")) return isDate(key.slice(0, 10)) ? key.slice(0, 10) : null;
+  if (isDate(start?.date)) return start.date;
+  const at = new Date(start?.dateTime ?? NaN); // you gave it a time in Google Calendar
+  return Number.isNaN(at.getTime()) ? null : nowIn(tz, at).date;
+}
+
 /** One pass: make the calendar's events in the window match `want`. Exported for tests. */
 export async function syncOnce(want = desiredEvents()): Promise<{ events: number; changed: number }> {
   const cal = encodeURIComponent(await ensureCalendar(want.tz));
   // What's there now, in the window (only our events: they carry their key).
-  const have = new Map<string, { key: string; hash?: string }>();
+  const have = new Map<string, { hash?: string; date: string | null }>();
   let pageToken: string | undefined;
   do {
     const q = new URLSearchParams({
@@ -311,9 +328,9 @@ export async function syncOnce(want = desiredEvents()): Promise<{ events: number
     });
     const r = await api("GET", `/calendars/${cal}/events?${q}`);
     if (r.status !== 200) throw apiError(r);
-    for (const ev of (r.json?.items as { id: string; extendedProperties?: { private?: { lh?: string; lhHash?: string } } }[]) ?? []) {
+    for (const ev of (r.json?.items as Listed[]) ?? []) {
       const priv = ev.extendedProperties?.private;
-      if (priv?.lh) have.set(ev.id, { key: priv.lh, hash: priv.lhHash });
+      if (priv?.lh) have.set(ev.id, { hash: priv.lhHash, date: dayOfEvent(priv.lh, ev.start, want.tz) });
     }
     pageToken = r.json?.nextPageToken as string | undefined;
   } while (pageToken);
@@ -331,9 +348,8 @@ export async function syncOnce(want = desiredEvents()): Promise<{ events: number
     changed++;
   }
   // Ours, in the window, from today on, no longer in the plan: remove.
-  for (const [id, { key }] of have) {
-    const date = key.slice(0, 10);
-    if (wanted.has(id) || date < want.from || date >= want.to) continue;
+  for (const [id, { date }] of have) {
+    if (wanted.has(id) || !date || date < want.from || date >= want.to) continue;
     const r = await api("DELETE", `/calendars/${cal}/events/${encodeURIComponent(id)}`);
     if (![200, 204, 404, 410].includes(r.status)) throw apiError(r);
     changed++;

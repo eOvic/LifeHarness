@@ -49,7 +49,8 @@ export default function GoogleCalendar() {
       <div className="mt-3 space-y-3 text-[14px] leading-relaxed">
         <p className="text-muted">
           Puts your plan in a separate &ldquo;{st.calendar}&rdquo; calendar in your Google account, with a reminder on each block, so your phone reminds you even when this
-          computer is off. LifeHarness can only touch that one calendar. What goes to Google: block titles, times and if-then plans for the next 14 days.
+          computer is off. LifeHarness can only touch that one calendar. What goes to Google, for the next 14 days: your blocks and the appointments you add to a day (title,
+          time, note and if-then plan), your deadlines (title, date, time and note) and, with prayer reminders on, prayer times.
         </p>
 
         {st.connected ? (

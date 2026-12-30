@@ -7,13 +7,16 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { calendarEvents, type CalendarEvent } from "@/src/core/calendar-events";
 import { REMINDER_DEFAULTS, reminderSettings } from "@/src/core/reminders";
-import { CATEGORY_KEYS, type DaySchedule, type ScheduledBlock } from "@/src/core/types";
+import { zonedToUtc } from "@/src/core/time";
+import { CATEGORY_KEYS, type DaySchedule, type Deadline, type ScheduledBlock } from "@/src/core/types";
 import * as gc from "@/src/server/google-calendar";
 
 // ---- a fake Google ------------------------------------------------------------------------------------
-type Ev = { id: string; status: string; summary?: string; extendedProperties?: { private?: Record<string, string> }; reminders?: unknown };
+type When = { date?: string; dateTime?: string; timeZone?: string };
+type Ev = { id: string; status: string; summary?: string; start?: When; end?: When; extendedProperties?: { private?: Record<string, string> }; reminders?: unknown };
 const fake = {
   calendars: new Map<string, Map<string, Ev>>(),
+  zones: new Map<string, string>(), // each calendar's time zone, as it was made
   deleted: new Set<string>(), // Google remembers deleted event ids
   revoked: new Set<string>(),
   writes: 0,
@@ -21,6 +24,17 @@ const fake = {
   calls: [] as string[],
   lastTokenForm: {} as Record<string, string>,
 };
+/** The instant of an event's start or end: an all-day date is midnight in the calendar's own zone. */
+const instant = (w: When | undefined, zone: string): number => {
+  if (w?.date) return /^\d{4}-\d{2}-\d{2}$/.test(w.date) ? zonedToUtc(w.date, 0, zone).getTime() : NaN;
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):\d{2}(Z|[+-]\d{2}:\d{2})?$/.exec(w?.dateTime ?? "");
+  if (!m) return NaN;
+  return m[4] ? Date.parse(w!.dateTime!) : zonedToUtc(m[1], Number(m[2]) * 60 + Number(m[3]), w!.timeZone ?? zone).getTime();
+};
+/** As Google does: events that end after timeMin and start before timeMax (both exclusive). One without
+ *  readable times is always listed, so the tests can check that it's left alone. */
+const listed = (cal: Map<string, Ev>, zone: string, q: URLSearchParams) =>
+  [...cal.values()].filter((e) => !(instant(e.end, zone) <= Date.parse(q.get("timeMin")!)) && !(instant(e.start, zone) >= Date.parse(q.get("timeMax")!)));
 let base = "";
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url!, "http://x");
@@ -47,12 +61,13 @@ const server = http.createServer(async (req, res) => {
   if (!calId && req.method === "POST") {
     const id = `cal${++fake.made}@group.calendar.google.com`;
     fake.calendars.set(id, new Map());
+    fake.zones.set(id, (JSON.parse(raw) as { timeZone: string }).timeZone);
     return send(200, { id, ...JSON.parse(raw) });
   }
   const cal = fake.calendars.get(decodeURIComponent(calId));
   if (!cal) return send(404, { error: { message: "Not Found" } });
   if (!isEvents) return send(200, { id: calId });
-  if (req.method === "GET") return send(200, { items: [...cal.values()] });
+  if (req.method === "GET") return send(200, { items: listed(cal, fake.zones.get(decodeURIComponent(calId))!, url.searchParams) });
   if (req.method === "POST") {
     const ev = JSON.parse(raw) as Ev;
     if (cal.has(ev.id) || fake.deleted.has(ev.id)) return send(409, { error: { message: "The requested identifier already exists." } });
@@ -92,6 +107,7 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-google-"));
   process.env.LIFEHARNESS_AUTH_FILE = path.join(dir, "auth.json"); // the private folder: this test's own
   fake.calendars.clear();
+  fake.zones.clear();
   fake.deleted.clear();
   fake.revoked.clear();
   fake.writes = 0;
@@ -209,6 +225,88 @@ describe("syncing", () => {
     expect(await gc.syncOnce(want([ev("block:a", "A, renamed"), ev("block:c")]))).toEqual({ events: 2, changed: 3 }); // update a, add c, remove b
     expect([...cal.values()].map((e) => e.summary).sort()).toEqual(["A, renamed", "Dentist", "block:c", undefined].sort());
     expect(fake.calendars.size).toBe(1);
+  });
+
+  describe("deadlines", () => {
+    const TO = "2026-12-04";
+    const exam: Deadline = { id: "exam", title: "Statistics exam", date: "2026-11-26" };
+    const essay: Deadline = { id: "essay", title: "Essay", date: "2026-11-24", note: "2000 words" };
+    const plan = (deadlines: Deadline[], o: { from?: string; to?: string; tz?: string } = {}) => {
+      const w = { tz: "UTC", from: TODAY, to: TO, ...o };
+      return { ...w, events: [...(w.from === TODAY ? [ev("block:a")] : []), ...calendarEvents([], { ...w, reminders: reminderSettings({}), deadlines })] };
+    };
+    const calendar = () => [...fake.calendars.values()][0];
+    /** What the calendar holds, as "summary @ day". */
+    const holds = () => [...calendar().values()].map((e) => `${e.summary} @ ${e.start?.date ?? e.start?.dateTime?.slice(0, 10)}`).sort();
+    const A = `block:a @ ${TODAY}`;
+    beforeEach(async () => {
+      connected();
+      await gc.syncOnce(plan([exam, essay]));
+      expect(holds()).toEqual(["Due: Essay @ 2026-11-24", "Due: Statistics exam @ 2026-11-26", A]);
+    });
+
+    it("ticked done or removed: its event goes, with one write, and nothing else changes", async () => {
+      expect(await gc.syncOnce(plan([exam, { ...essay, done: true }]))).toEqual({ events: 2, changed: 1 });
+      expect(holds()).toEqual(["Due: Statistics exam @ 2026-11-26", A]);
+      expect(await gc.syncOnce(plan([]))).toEqual({ events: 1, changed: 1 });
+      expect(holds()).toEqual([A]);
+      expect(await gc.syncOnce(plan([]))).toEqual({ events: 1, changed: 0 });
+    });
+
+    it("moved within the 14 days: the same event moves, no second one", async () => {
+      const ids = [...calendar().keys()].sort();
+      expect(await gc.syncOnce(plan([{ ...exam, date: "2026-12-01" }, essay]))).toEqual({ events: 3, changed: 1 });
+      expect(holds()).toEqual(["Due: Essay @ 2026-11-24", "Due: Statistics exam @ 2026-12-01", A]);
+      expect([...calendar().keys()].sort()).toEqual(ids);
+    });
+
+    it("moved outside the 14 days: its event goes, and comes back once the day is near", async () => {
+      const later = { ...exam, date: "2026-12-10" };
+      expect(await gc.syncOnce(plan([later, essay]))).toEqual({ events: 2, changed: 1 });
+      expect(holds()).toEqual(["Due: Essay @ 2026-11-24", A]);
+      await gc.syncOnce(plan([later], { from: "2026-12-01", to: "2026-12-15" }));
+      expect(holds()).toContain("Due: Statistics exam @ 2026-12-10");
+      expect(holds().filter((x) => x.includes("exam"))).toHaveLength(1);
+    });
+
+    it("due today: stays while it's open, goes once it's done", async () => {
+      const today = plan([exam], { from: "2026-11-26", to: "2026-12-10" }); // all day, so it began at 00:00
+      expect(await gc.syncOnce(today)).toEqual({ events: 1, changed: 0 });
+      expect(await gc.syncOnce(plan([{ ...exam, done: true }], today))).toEqual({ events: 0, changed: 1 });
+      expect(holds()).toEqual(["Due: Essay @ 2026-11-24", A]);
+    });
+
+    it("a past one stays, even when Google still lists it (the calendar's zone is behind yours)", async () => {
+      // In Tokyo it's already the 27th; the exam's all-day event, in a UTC calendar, ends at 09:00 there.
+      const travelled = plan([], { from: "2026-11-27", to: "2026-12-11", tz: "Asia/Tokyo" });
+      expect(listed(calendar(), "UTC", new URLSearchParams({ timeMin: "2026-11-26T15:00:00Z", timeMax: "2026-12-10T15:00:00Z" })).map((e) => e.summary)).toEqual(["Due: Statistics exam"]);
+      expect(await gc.syncOnce(travelled)).toEqual({ events: 0, changed: 0 });
+      expect(holds()).toHaveLength(3);
+    });
+
+    it("given a time in Google Calendar: its day is read in your zone", async () => {
+      const at = (id: string, start: string, end: string) => calendar().set(id, { id, status: "confirmed", summary: id, start: { dateTime: start }, end: { dateTime: end }, extendedProperties: { private: { lh: `deadline:${id}` } } });
+      at("late", "2026-11-26T14:00:00Z", "2026-11-26T16:00:00Z"); // 23:00 on the 26th in Tokyo, past midnight
+      at("early", "2026-11-26T16:00:00Z", "2026-11-26T17:00:00Z"); // 01:00 on the 27th
+      expect(await gc.syncOnce(plan([], { from: "2026-11-27", to: "2026-12-11", tz: "Asia/Tokyo" }))).toEqual({ events: 0, changed: 1 });
+      expect(calendar().has("late")).toBe(true);
+      expect(calendar().has("early")).toBe(false);
+    });
+
+    it("leaves alone what it can't read, and what isn't its own", async () => {
+      const day = { start: { date: "2026-11-25" }, end: { date: "2026-11-26" } };
+      const put = (id: string, over: Partial<Ev>, lh?: string) => calendar().set(id, { id, status: "confirmed", summary: id, ...over, ...(lh ? { extendedProperties: { private: { lh } } } : {}) });
+      put("no-start", {}, "deadline:x1");
+      put("bad-date", { start: { date: "soon" } }, "deadline:x2");
+      put("bad-time", { start: { dateTime: "noon" } }, "deadline:x3");
+      put("bad-key", day, "2026-11-2x:block:b");
+      put("other-key", day, "something");
+      put("Due: my own", day);
+      const writes = fake.writes;
+      expect(await gc.syncOnce(plan([exam, essay]))).toEqual({ events: 3, changed: 0 });
+      expect(fake.writes).toBe(writes);
+      expect(calendar().size).toBe(9);
+    });
   });
 
   it("an event deleted in Google comes back; a deleted calendar is made again", async () => {
