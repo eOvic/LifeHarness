@@ -2,30 +2,17 @@
 // every week. Each is planned first, saving nothing, so the page can show what it will do; applying it
 // remembers what was there for Undo. The rules are in src/core/day-changes.ts.
 import { randomUUID } from "node:crypto";
-import { addBlock, clearDay, DayChangeError, dropBlock, moveBlock, rescueDay, sizeDay, type DayInput, type DayPreview, type Energy } from "../core/day-changes";
+import { addBlock, clearDay, DayChangeError, dropBlock, moveBlock, rescueDay, restoreBlock, sizeDay, type DayAction, type DayInput, type DayPreview } from "../core/day-changes";
 import { snapshotOf } from "../core/profile";
 import { buildWeek, normalizeCategory } from "../core/scheduler";
-import { addDays, dayOf, daysBetween, fmt, isDate, weekStartOf } from "../core/time";
-import { ONCE_PREFIX, type BlockSpec, type Category, type DayBlock, type DayChange, type Plan } from "../core/types";
+import { addDays, dayOf, daysBetween, fmt, fmtDuration, isDate, weekStartOf } from "../core/time";
+import { ONCE_PREFIX, type BlockSpec, type DayBlock, type DayChange, type Plan } from "../core/types";
 import { getFocus } from "./focus";
 import { clock, scheduleDay } from "./schedule";
 import { currentPlan, getDayChanges, getPlans, getProfile, getTracking, saveDayChanges, savePlans } from "./store";
 import { clearUndo, remember, type UndoEntry } from "./undo";
 
-export { DayChangeError };
-
-export type DayAction =
-  /** Move or resize one block; `toDate` moves it to another day, `every` changes the plan itself. */
-  | { do: "move"; date: string; key: string; start: number; end?: number; toDate?: string; every?: boolean }
-  /** An appointment (`firm`) or something extra, on that day only. */
-  | { do: "add"; date: string; title: string; start: number; end: number; category?: Category; firm?: boolean; tracked?: boolean }
-  /** Let a block go, that day or every day up to `until`. */
-  | { do: "drop"; date: string; key: string; until?: string }
-  | { do: "clear"; date: string; until?: string }
-  | { do: "size"; date: string; size: "min" | "normal" | "stretch" }
-  | { do: "rescue"; energy: Energy }
-  /** Back to the plan. */
-  | { do: "reset"; date: string };
+export { DayChangeError, type DayAction };
 
 export interface PlannedChange {
   label: string;
@@ -103,6 +90,10 @@ export function planChange(a: DayAction): PlannedChange {
       if (!days.length) throw new DayChangeError("That isn't on this day.");
       return { label: `Let go: ${title}, ${nice(a.date, today)}${a.until && a.until !== a.date ? ` to ${nice(a.until, today)}` : ""}`, days, notes: [] };
     }
+    case "restore": {
+      const p = restoreBlock(input(a.date), a.key);
+      return { label: `Brought back ${p.day.blocks.find((b) => b.key === a.key)!.title}, ${nice(a.date, today)}`, days: [p], notes: [] };
+    }
     case "add": {
       const title = String(a.title ?? "").trim().slice(0, 120);
       if (!title) throw new DayChangeError("What is it?");
@@ -118,7 +109,9 @@ export function planChange(a: DayAction): PlannedChange {
       if (!to) {
         const p = moveBlock(from, a.key, start, end);
         const b = p.day.blocks.find((x) => x.key === a.key)!;
-        return { label: `Moved ${b.title}, ${nice(a.date, today)} ${fmt(b.start)}`, days: [p], notes: [] };
+        const was = from.day.blocks.find((x) => x.key === a.key)!;
+        const label = b.start === was.start ? `Changed ${b.title} to ${fmtDuration(b.end - b.start)}, ${nice(a.date, today)}` : `Moved ${b.title}, ${nice(a.date, today)} ${fmt(b.start)}`;
+        return { label, days: [p], notes: [] };
       }
       const b = from.day.blocks.find((x) => x.key === a.key);
       if (b?.source === "fixed") throw new DayChangeError(`${b.title} is a fixed commitment: move it within its day, or tell the coach it changed.`);

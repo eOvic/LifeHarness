@@ -7,7 +7,7 @@
 // marked. Only the plan's own blocks make room for each other.
 import { freeIntervals, overlapWarnings } from "./scheduler";
 import { fmt } from "./time";
-import { ONCE_PREFIX, type BlockSpec, type DayBlock, type DayChange, type DaySchedule, type Mark, type ScheduledBlock } from "./types";
+import { ONCE_PREFIX, type BlockSpec, type Category, type DayBlock, type DayChange, type DaySchedule, type Mark, type ScheduledBlock } from "./types";
 
 type Interval = [number, number];
 type Span = { start: number; end: number };
@@ -27,6 +27,22 @@ const flexible = (b: ScheduledBlock) => b.source === "block" && !b.key.startsWit
 /** The small version that still counts, and the long one, of a block this long in the plan. */
 export const minimumOf = (fullMin: number, spec?: BlockSpec) => Math.min(fullMin, Math.max(5, spec?.minMin ?? Math.max(10, round5(fullMin / 2))));
 export const stretchOf = (fullMin: number, spec?: BlockSpec) => Math.max(fullMin, spec?.stretchMin ?? round5(fullMin * 1.5));
+
+/** What a person can ask for (dates YYYY-MM-DD, times in minutes from 00:00). */
+export type DayAction =
+  /** Move or resize one block; `toDate` moves it to another day, `every` changes the plan itself. */
+  | { do: "move"; date: string; key: string; start: number; end?: number; toDate?: string; every?: boolean }
+  /** An appointment (`firm`) or something extra, on that day only. */
+  | { do: "add"; date: string; title: string; start: number; end: number; category?: Category; firm?: boolean; tracked?: boolean }
+  /** Let a block go, that day or every day up to `until`. */
+  | { do: "drop"; date: string; key: string; until?: string }
+  | { do: "clear"; date: string; until?: string }
+  | { do: "size"; date: string; size: "min" | "normal" | "stretch" }
+  | { do: "rescue"; energy: Energy }
+  /** Bring back a block that was let go. */
+  | { do: "restore"; date: string; key: string }
+  /** Back to the plan. */
+  | { do: "reset"; date: string };
 
 // ---- applying a stored change ------------------------------------------------------------------------
 
@@ -267,6 +283,20 @@ export function addBlock(i: DayInput, a: DayBlock, firm: boolean): DayPreview {
 export function dropBlock(i: DayInput, key: string): DayPreview {
   mustBeOpen(i, key);
   return finish(i, i.day.blocks.filter((b) => b.key !== key));
+}
+
+/** Bring back a block of the plan that was let go: at its own time, or the nearest free one left. */
+export function restoreBlock(i: DayInput, key: string): DayPreview {
+  const b = i.base.blocks.find((x) => x.key === key);
+  if (!b || i.day.blocks.some((x) => x.key === key)) throw new DayChangeError("There's nothing to bring back.");
+  const busy = i.day.blocks.filter(solid).map((x): Interval => [x.start, x.end]);
+  const lo = Math.max(i.from, i.day.wake);
+  const full = len(b);
+  for (const dur of [full, minimumOf(full, specOf(i, key))]) {
+    const at = !flexible(b) ? b.start : nearestSlot(busy, lo, bedOf(i.day), dur, b.start);
+    if (at != null) return finish(i, [...i.day.blocks, { ...b, start: at, end: at + dur }]);
+  }
+  throw new DayChangeError(`No free time is left for ${b.title} that day.`);
 }
 
 /** The plan's blocks still open on this day, most important first. */

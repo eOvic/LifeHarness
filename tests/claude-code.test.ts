@@ -436,6 +436,17 @@ async function go(first) {
     expect(r.content).toEqual([{ type: "text", text: "Never mind." }]);
   });
 
+  it("answers a one-off question without tools (the command bar's “Ask the AI”)", async () => {
+    process.env.FAKE_SCENARIO = "firsttext";
+    const { askAi } = await import("@/src/server/command");
+    const before = seen();
+    const r = await askAi("make my week calmer", { stream: cc.claudeCodeStream as never, model: cc.claudeCodeModels()[0] });
+    expect(r).toEqual({ choices: [], problem: "The AI's answer couldn't be read. Try other words." }); // it said "Hello.", not JSON
+    expect(seen() - before).toBe(1);
+    expect(lastSeen().args).not.toContain("--allowedTools");
+    expect(JSON.parse(lastSeen().first).message.content[0].text).toContain("make my week calmer");
+  });
+
   it("says plainly when Claude Code isn't signed in", async () => {
     process.env.FAKE_SCENARIO = "signedout";
     const r = await cc.claudeCodeStream(cc.claudeCodeModels()[0], ctx([start]), { sessionId: "chat_4" }).result();
