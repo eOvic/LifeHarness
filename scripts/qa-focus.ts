@@ -74,13 +74,15 @@ try {
       item.click();
       return true;
     }, label);
-  type Now = { date: string; current: { key: string; title: string; tracked: boolean; mark: string | null } | null; focus: { key: string; endsAt: string } | null };
+  type Now = { date: string; nowMin: number; current: { key: string; title: string; tracked: boolean; mark: string | null } | null; focus: { key: string; endsAt: string } | null };
 
   // Free the block under way so it can be focused.
   const now0 = await api<Now>("/api/now");
   if (now0.focus) await api("/api/focus", { action: "stop", status: null });
   if (now0.current?.mark) await api("/api/track", { date: now0.date, key: now0.current.key, status: null });
-  const cur = now0.current;
+  // Nothing to focus on at this hour? Add something to today: the check works at any time of day.
+  if (!now0.current?.tracked) await api("/api/day", { apply: true, action: { do: "add", date: now0.date, title: "Something to focus on", start: Math.max(0, now0.nowMin - 10), end: Math.min(1440, now0.nowMin + 60), tracked: true } });
+  const cur = (await api<Now>("/api/now")).current;
   check(!!cur?.tracked, "a tracked block is under way in the demo day", cur ? cur.title : "none");
 
   // 1) The tray menu shows it (the page's refreshShell reaches the shell: the IPC sender check lets our page through).
