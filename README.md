@@ -16,7 +16,7 @@ Intel Mac, AppImage and other options: [all downloads](#download).
 
 LifeHarness interviews you, one question at a time, about what matters to you, your goals and how your days really go. Then it builds a realistic weekly plan around your sleep, your work or classes, your energy and, if you want, your prayer times. Each day you tick off what you did; each week it reviews what held and adjusts the plan.
 
-It runs on your own computer. Your plans and history stay there; only the conversation goes to the AI provider you choose.
+It runs on your own computer. Your plans and history are stored there. When you talk to the coach, the conversation, your life map, your plan and a summary of what you tracked go to the AI provider you choose, and [you can read exactly what](DOCUMENTATION.md#your-data-and-privacy). LifeHarness has no server of its own online and no analytics.
 
 ![A tour: the interview, the plan, Today and the week](docs/assets/tour.gif)
 
@@ -34,7 +34,7 @@ Older versions and release notes are on the [Releases page](https://github.com/e
 
 ## How it works
 
-1. **Interview** (15–20 minutes): about 15 questions about your values, your goals for the year, month and week, your fixed commitments, sleep and energy, and what got in the way before.
+1. **Interview:** about 15 questions about your values, your goals for the year, month and week, your fixed commitments, sleep and energy, and what got in the way before.
 2. **Plan:** a goal tree and a time-blocked week that fits your real life. Free time is left on purpose, and your must-do blocks get if-then plans. Ask for changes in plain words, then adopt the plan.
 3. **Every day:** mark each block **✓** done, **½** partly or **✗** skipped. Reminders tell you when a block starts, on your computer or through your phone's calendar.
 4. **Every week:** a review with your scores and your weakest block, then a short conversation that fixes the plan for next week.
@@ -42,18 +42,22 @@ Older versions and release notes are on the [Releases page](https://github.com/e
 ## Features
 
 - **Plans you can keep:** the AI decides what matters, and a fixed scheduler places it. Blocks never overlap, and part of every day stays free.
+- **For days that go wrong:** **Rescue my day** replans what's left of it, most important first. Move, shorten or let go of a block for one day, with undo; your plan stays as it is.
+- **Change it by typing:** press Ctrl+K and write "dentist tomorrow at 15:00" or "no coding today". Most of it works without an AI.
+- **Learns what works for you:** patterns from your own marks, shown only when they're more than chance, and one change to test each week.
 - **Built around your day:** sleep, work or classes and energy peaks, plus optional prayer times calculated for your city.
+- **Progress in numbers:** count pages, kilometres or lessons toward a goal, and see if you're on pace.
 - **Daily tasks and deadlines:** tick untimed habits each day, and count down to exams and due dates with reminders a week and a day before.
 - **Reminders:** desktop notifications, an evening check-in, an export to any calendar, and optional Google Calendar sync for your phone.
 - **The AI you already have:** Claude (through Claude Code), ChatGPT, GitHub Copilot, Grok, or an API key from about 40 providers, including Google Gemini's free tier.
-- **Private:** your data stays on your computer. No account, no analytics, no subscription.
+- **Private:** your data is stored on your computer, and you can see exactly what the AI receives. No account, no analytics, no subscription.
 - **Free and open source,** for Windows, macOS and Linux.
 
 ## Quick start
 
 1. [Download](#download) and install LifeHarness.
-2. Connect an AI model on the first screen.
-3. Click **Start the interview**.
+2. Look around the demo, or use **Quick start** for a week in about two minutes. Neither needs an AI.
+3. For a plan built around you, connect an AI model and start the interview.
 
 ## Documentation
 

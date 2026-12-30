@@ -74,7 +74,7 @@ This is the deterministic core: the LLM proposes block *specs*, and code places 
    - A prayer inside a commitment moves to right after it *only if its window (up to the next adhan) is still open*, counting travel. Otherwise it becomes an overlay: a prayer break inside the commitment.
    - A Fajr that falls during sleep splits the sleep.
 4. **Flexible blocks.**
-   - Placement order: anchored blocks first (`after` / `before` a reference: wake, bed, a prayer, `block:<id>` or `fixed:<id>`; or `fill` the gap between two), then core blocks, then by priority, energy and length.
+   - Placement order: blocks the person put at a time themselves (`at`), then anchored blocks (`after` / `before` a reference: wake, bed, a prayer, `block:<id>` or `fixed:<id>`; or `fill` the gap between two), then core blocks, then by priority, energy and length.
    - A block anchored to another block is always placed after it (topological order).
    - Days are explicit, or chosen by `timesPerWeek` with workdays first, falling back to the days with the most free time.
    - Each block lands in the earliest free slot inside its window. A `before` anchor takes the latest slot instead.
@@ -91,6 +91,25 @@ This is the deterministic core: the LLM proposes block *specs*, and code places 
 
 For a past date, the version in force on that date is used; future dates use the latest version. Adopting a new plan therefore never rewrites earlier days or how they were tracked.
 
+A day depends only on its date and its plan version, never on which week the page shows: each version is built on its own calendar weeks (`dayBuilder` in `src/server/schedule.ts`), so changing the first day of the week moves nothing.
+
+**The plan follows facts.** When the life map changes in a way that moves blocks (city, time zone, sleep, commitments, energy, prayer settings), `followProfile()` adds a dated update to the plan in force. It applies from that day on; there's no new version and no re-plan.
+
+**The day a plan is adopted,** blocks that had already started are `early`: they can be marked, but nothing asks about them, unless the version before had them too.
+
+## Changing one day
+
+`src/core/day-changes.ts` (pure) and `src/server/day-changes.ts` change single days without touching the plan. `day-changes.json` holds what differs from the plan per date: moved, let go, added.
+- **Every change is a preview first** (`planChange`): the new day, the blocks that make room, and what doesn't fit. `applyChange` saves it and remembers what was there (`undo.json`, the last 20).
+- **What never moves by itself:** sleep, prayers, commitments, appointments, and anything marked or being focused on. The plan's own blocks make room for each other: nearest free time, then their small version (`minMin`), then let go.
+- **Rescue my day** (`rescueDay`) takes every open block, most important first, and tries full length, three quarters, half, then the small versions, until they all fit in 50–90% of the free time left (by energy). Only then does it let the least important go.
+- **Every week:** the same move can become a new plan version, with the block's `at` set to the time the person chose. The scheduler places those first, within 90 minutes of that time when something is in the way.
+- **A new plan or a fresh start** drops one-day moves from today on and keeps appointments.
+
+## The command bar
+
+Ctrl+K (⌘K) turns a phrase into a change. `src/core/command.ts` is a small grammar for everyday phrases: no AI, no network, tested as a table. When it doesn't know the words, the person can choose to ask the AI: one short call without tools (`askAi` in `src/server/command.ts`) that returns the same commands as JSON. `checkCommand` rebuilds every field of either kind, and nothing happens until the person confirms.
+
 ## Storage
 
 Everything is plain JSON under `LIFEHARNESS_DATA_DIR` (default `./data`):
@@ -99,7 +118,10 @@ Everything is plain JSON under `LIFEHARNESS_DATA_DIR` (default `./data`):
 |---|---|
 | `profile.json` | The life map |
 | `plans.json` | Plan versions |
-| `tracking.json` | `date → block key → {status, title, core, category}` |
+| `tracking.json` | `date → block key → {status, title, core, category, start, min}`; also daily tasks (`task:<id>`) and goal amounts (`goal:<id>`) |
+| `day-changes.json` | What differs from the plan on single days |
+| `undo.json` | The last 20 quick changes, to take back |
+| `focus.json` | The focus session, if one is open |
 | `chats/*.json` | Native Pi messages, the open question, answers, the latest proposal, usage |
 | `settings.json` | The chosen model and reasoning level |
 

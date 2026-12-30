@@ -90,6 +90,11 @@ The first plan is a hypothesis. Tracking and the weekly review are measurement. 
 
 - Plans are versioned. A new version applies from its adoption date, so history is never rewritten.
 - Lessons about how this particular person works (with evidence) are stored in the life map and read by every future plan. [D]
+- Facts about their life (a new city, other sleep times, an exam) apply to the plan in force from that day on. They aren't a reason to plan again. [D]
+
+**One day can differ without the plan changing.** Days rarely go as planned, and a plan that can only be kept or broken gets broken. So a block can be moved, shortened or let go for one day, and "Rescue my day" replans what's left of a day that went wrong: the most important first, everything shorter before anything is let go, and part of the time left free. Letting a block go on purpose is a decision, recorded as such; it isn't a miss. [D]
+
+**Patterns need evidence.** The app compares a block only with itself (by weekday, time of day or length), counts marked blocks only, and stays silent until a difference is very unlikely to be chance. It suggests an experiment, never a cause. [D]
 
 ## 11. The system owns the logistics
 
@@ -116,5 +121,5 @@ Modern books on habits and focus, and classical Muslim works on disciplining the
 | Anchors first (§7) | Sleep rules (including relative to prayers), fixed commitments with travel, prayer windows, ★ core |
 | If-then (§8) | `ifThen` on blocks, `add_if_then`, WOOP in `prompts/review.md` |
 | Feedback (§9) | Today ✓ ½ ✗, `src/core/report.ts`: core score, streaks, weakest block |
-| Plan moves (§10) | Versioned plans with profile snapshots; `add_lesson` |
+| Plan moves (§10) | Versioned plans with dated profile snapshots; one-day changes in `src/core/day-changes.ts`; patterns in `src/core/insights.ts`; `add_lesson` |
 | System owns logistics (§11) | `src/core/scheduler.ts`; `.ics` export |

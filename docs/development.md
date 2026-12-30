@@ -28,6 +28,7 @@ npx tsx scripts/ui-e2e.ts              # drives the real UI in Chrome (server mu
 npm run seed -- /tmp/demo                     # invented demo data, no model calls (--scene interview for a session in progress)
 npm run qa:desktop -- --data /tmp/demo        # drives the packaged app at 1440/960/760 px: console errors, overflow, screenshots
 npx tsx scripts/qa-connections.ts --exe dist-desktop/linux-unpacked/lifeharness   # every connect path; nothing is saved
+npx tsx scripts/qa-day.ts --url http://127.0.0.1:3210 --data /tmp/demo   # the day in a browser: rescue, undo, command bar, dragging, review (~1 min); --empty-url/--empty-data add demo and Quick start
 npx tsx scripts/qa-reminders.ts --exe dist-desktop/linux-unpacked/lifeharness --data /tmp/demo   # a reminder shown on time, click, tray, start at login (~2 min)
 npx tsx scripts/qa-focus.ts --exe dist-desktop/linux-unpacked/lifeharness --data /tmp/demo       # tray menu, start focus from it, "time's up" buttons mark the block (~1 min)
 # The installed app's debugging fuse is off, and Playwright needs it: run the QA scripts on a copy

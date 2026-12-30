@@ -14,8 +14,8 @@ The approach: start with the easiest thing that's genuinely useful, keep it stab
 
 ## Phase 2: make the daily loop excellent
 
-- **Edit without chatting.** Drag a block on the week grid, or mark a one-off "not today" for a block. Small edits go straight into a new plan version.
-- **Bad-day mode.** One button collapses today to the core (★) blocks and pushes the rest.
+- ~~Edit without chatting~~: **done in 0.10.0**. Drag or resize a block on the Week page, for one day or every week; the command bar; undo.
+- ~~Bad-day mode~~: **done in 0.10.0** as "Rescue my day" and "Lighter day".
 - **Mid-week check-in.** A two-question pulse on the weakest block, before the weekly review.
 - **Monthly review.** Goal progress against each `measure`, then re-decompose the next month.
 - **Ramadan mode.** UmmAlQura Isha at +120 min, suhoor and iftar anchors, Taraweeh. (An open gap in the scheduler today.)
@@ -51,7 +51,8 @@ Next:
 - ~~A coach grounded in books~~: **done in 0.7.1**. Principles from modern books on habits and focus and from classical Muslim works on the self, with verified quotations from the scholars for people who hold the faith ([sources](sources/)).
 - ~~Marking with less friction, a focus timer, the tray as a control surface, Start fresh~~: **done in 0.8.0**. A catch-up sheet, buttons on notifications, a focus timer that suggests the mark, a live tray menu, an empty week to plan again (undoable), and dated fixed commitments. Ideas from Super Productivity, Tempus and Tomodoro; bug fixes ported from LearnHarness.
 - ~~Security review~~: **done in 0.9.0**. Server and API, desktop shell, AI and Claude Code bridge, build and dependencies: no critical or high findings; every medium fixed (see SECURITY.md). Still to do: run the server as a utilityProcess so the runAsNode fuse can go, asar integrity once tested on a Mac and Windows, and signing in its own CI job.
-- **Next from a week of real use:** marking from the tray menu, skip reasons with nudges during the week, editing the week directly, a shorter first interview.
+- ~~Real days~~: **done in 0.10.0**. One-day changes with undo, Rescue my day, small and long versions of blocks, the command bar, goal amounts and pace, patterns with evidence, a review that opens on the right week, a demo and a two-minute quick start. The adopted plan follows a new city, bedtime or exam without a re-plan.
+- **Next:** plans with an end date and a gentle question after days of silence, a revision queue for memorising and study, marking and moving blocks from the phone, backup and restore in Settings.
 - **Top-bar widget.**
 - ~~Windows build~~ (0.3.x). ~~macOS build~~ (**0.6.0**: a `.dmg` for Apple silicon and one for Intel, signed ad hoc).
 - **Code signing:** an Apple Developer ID with notarization, so macOS opens LifeHarness without asking and can't refuse its notifications; on Windows, a certificate, so SmartScreen stops warning. The macOS build already signs and notarizes when the secrets are set.

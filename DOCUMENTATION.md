@@ -5,7 +5,7 @@ The full guide: installing LifeHarness, connecting an AI model, using it day to 
 **Contents**
 - [Install](#install): [Windows](#windows) · [macOS](#macos) · [Linux](#linux) · [Build it yourself](#build-the-installers-yourself) · [Run it in a browser](#or-run-it-in-your-browser)
 - [First run: connect an AI model](#first-run-connect-an-ai-model)
-- [Using LifeHarness](#using-lifeharness): [the interview](#1-the-interview-about-1520-minutes) · [your plan](#2-your-plan) · [Today](#3-every-day-today) · [the week and your phone's calendar](#4-the-week-and-your-phones-calendar) · [the review](#5-every-week-the-review) · [changing things later](#changing-things-later)
+- [Using LifeHarness](#using-lifeharness): [your first week](#1-your-first-week) · [your plan](#2-your-plan) · [Today](#3-every-day-today) · [the week and your phone's calendar](#4-the-week-and-your-phones-calendar) · [the review](#5-every-week-the-review) · [changing things later](#changing-things-later)
 - [Prayer times](#prayer-times-optional)
 - [Settings, themes and shortcuts](#settings-themes-and-shortcuts)
 - [Your data and privacy](#your-data-and-privacy)
@@ -87,7 +87,7 @@ In browser mode your data goes to the `data/` folder of the project. There are n
 
 ## First run: connect an AI model
 
-The coach needs an AI model, from a provider you pick. On first start, LifeHarness asks you to connect one; you can change it any time in **Settings → AI models**. You only need **one**.
+The coach needs an AI model, from a provider you pick. You can connect one on the Welcome page and change it any time in **Settings → AI models**. You only need **one**.
 
 ![Settings → AI models](docs/assets/ai-models.png)
 
@@ -113,9 +113,14 @@ LifeHarness picks a strong, balanced model for the provider you connect. Under *
 
 ## Using LifeHarness
 
-### 1. The interview (about 15–20 minutes)
+### 1. Your first week
 
-Click **Start the interview**. The coach asks about 15 questions, one at a time, covering:
+The Welcome page offers three ways in:
+- **Explore a demo:** an invented person's week to click around in. Mark blocks, rescue an afternoon. Nothing is saved, and no AI is needed.
+- **Quick start:** a short form (what you want to make time for, when you sleep, what is fixed) that gives you a week in about two minutes, without an AI. You see it before you use it, and the coach can take it deeper later.
+- **Full interview:** the coach asks about you, then builds the plan with you. It takes longer and fits you better.
+
+For the interview, connect an AI model and click **Start the interview**. The coach asks about 15 questions, one at a time, covering:
 - what matters to you and where you want to be;
 - your goals for the year, this month and this week, with how you'll know you've made it;
 - your fixed commitments (work, classes), your sleep, and when your energy peaks;
@@ -152,7 +157,7 @@ When it knows enough, the coach builds your plan and explains it. Open the **Pla
 
 ### 3. Every day: Today
 
-**Today** shows where you are right now (**Now**, with the time left) and what's **Next**, then all of today's blocks with their times, plus prayer times if you enabled them.
+**Today** shows where you are right now (**Now**, with the time left and what's next), **what matters today** (your must-do blocks), then all of today's blocks with their times, plus prayer times if you enabled them.
 
 ![Today](docs/assets/today.png)
 
@@ -168,7 +173,18 @@ Mark each block as you go:
 - **Catch up:** when blocks from the last 7 days ended without a mark, Today says so. Click **Catch up →** for one sheet listing them all: tap ✓ ½ ✗ on each, or **All ✓** for a whole day. The evening check-in opens it too. After a break, **Let them go** stops it asking about everything that has ended so far (those blocks stay unmarked in your history). After **Start fresh** it only asks about blocks from then on.
 - **Be honest:** truthful marks are what the weekly review learns from.
 
-**Focus timer.** On the **Now** card, **▶ Start focus** runs a countdown to the end of the block under way. **Stop** asks how it went, with the likely answer highlighted from how much of the block you focused (most of it ✓, a good part ½, little ✗). **+5 min** gives you a little longer. When the time is up, LifeHarness asks the same question. It's a start signal for the blocks you chose yourself, which are the easiest to let slide, and it marks the block in the same step.
+**When the day doesn't go as planned.** These change today only: your plan stays as it is, and **Undo** takes each one back.
+- **Rescue my day** plans what's left of today. What you missed gets a new time, the most important first. When it doesn't all fit, everything gets shorter before anything is let go, and part of your time stays free. Choose your energy (low, normal, high) and look at the result before you use it.
+- **Lighter day** and **Fuller day** switch the blocks still to come to their small or long version. The small version is half, unless you agreed on another one with the coach.
+- **Adjust** (on the Now card, or the sliders icon on any block) moves a block, changes its length, or lets it go for the day. Other blocks make room; prayers, commitments and anything you've marked never move by themselves.
+- **A block you let go isn't a skip.** The review counts it apart.
+- **Back to the plan** undoes all of a day's changes.
+
+**Say it instead.** Press **Ctrl+K** (**⌘K** on a Mac), or click **Change something…** in the sidebar, and type what should change: *"dentist tomorrow at 15:00"*, *"move reading after Asr"*, *"no coding today"*, *"pause reading until Sunday"*, *"essay due Friday"*, *"I read 20 pages"*, *"what should I do now?"* You see what it would do, and **Enter** does it. LifeHarness reads these itself, without an AI. When it doesn't understand, you can choose to ask the AI you connected, or start a session with the coach. For now it understands English.
+
+**Count your progress.** A ✓ says you showed up; a number says how far you got. Click **Track a number for a goal** and give a goal something to count (10 pages, 20 km). Log each day's amount on Today, and you see the total and whether you're on pace. Goals above it that count the same thing add it up too.
+
+**Focus timer.** On the **Now** card, **▶ Start focus** runs a countdown to the end of the block under way. **Stop** asks how it went, with the likely answer highlighted from how much of the block you focused (most of it ✓, a good part ½, little ✗). **+5 min** gives you a little longer, and **End without marking** just stops it. If its block is over, the timer gets a card of its own at the top of Today. When the time is up, LifeHarness asks the same question. It's a start signal for the blocks you chose yourself, which are the easiest to let slide, and it marks the block in the same step.
 
 The **Now** card in the sidebar always shows your current block and what's next, from any page.
 
@@ -187,7 +203,10 @@ The **Now** card in the sidebar always shows your current block and what's next,
 ### 4. The week and your phone's calendar
 
 **Week** shows the whole week as a calendar, with each kind of block in its own colour.
-- **Click a block** for its details (goal, if-then plan, notes).
+- **Click a block** for its details (goal, if-then plan, notes), and to change its time or length.
+- **Drag a block** to another time or day, or drag its lower edge to change its length. You choose whether it's **only this day** or **every week**, and see what makes room for it. **Escape** cancels a drag.
+- **Right-click a block** to move it or let it go.
+- **A dashed outline** marks what differs from your plan that day.
 - **The side panel** shows hours per category and your unplanned time.
 - **Use the arrows** to move between weeks.
 
@@ -196,7 +215,7 @@ To get your plan on your phone, click **Export .ics** and import the file into G
 - **Google Calendar ignores them.** Import into a separate calendar (for example "LifeHarness") and give that calendar a default notification, such as 5 minutes before.
 
 **Google Calendar sync (optional)** keeps a separate "LifeHarness" calendar in your Google account up to date with your plan: the next 14 days of blocks, each with a reminder that follows **Settings → Reminders**. Your phone then reminds you even when your computer is off, and you never re-export.
-- **What goes to Google:** block titles, times and if-then plans. Nothing else from your life map.
+- **What goes to Google:** your blocks and the appointments you add to a day (title, time, note, if-then plan), your deadlines and, with prayer reminders on, prayer times. Nothing else from your life map.
 - **LifeHarness only touches its own calendar.** It asks for the narrowest permission Google offers (`calendar.app.created`), so it can't read or change your other calendars.
 - **When it updates:** when you adopt a plan, change your profile or reminders, every few hours, and on **Sync now**.
 
@@ -213,14 +232,16 @@ To connect, you register your own free Google client once (about 10 minutes). Go
 
 ### 5. Every week: the review
 
-**Review** shows how the week went:
-- your **week score** and **core score** (your must-do blocks);
-- results by day and by block, and your streaks;
-- your **weakest block**;
-- your **daily tasks**: on how many days each was done.
+**Review** shows how the week went. Until you've marked something this week, it opens on last week. The arrows go to any other week, and the coach reviews the week you're looking at.
+- **What held and what didn't,** with counts.
+- **What we've learned about you:** patterns over up to 8 weeks, such as "Reading before 06:00: done 0 of 9; at other times 14 of 20". They only appear when chance is a very unlikely explanation, so expect none in the first weeks. They're counts, not causes.
+- **One change to test next week.**
+- **Your numbers:** the week score and core score (your must-do blocks), how much of the week you marked, what you let go, your progress, results by day and by block, streaks and daily tasks.
 
-Click **Review with the coach →** for a short conversation about that block. The coach works through **WOOP** (Wish, Outcome, Obstacle, Plan):
-- what you wanted from the block;
+The score only counts blocks you marked. When you marked fewer than half, the page says so instead of showing a score: unmarked means unknown, not failed.
+
+Click **Review with the coach →** for a short conversation about it. The coach works through **WOOP** (Wish, Outcome, Obstacle, Plan):
+- what you wanted from the block that needs it most;
 - what really got in the way;
 - one if-then plan to get past it next week.
 
@@ -243,7 +264,7 @@ If the evidence says the *plan* is the problem rather than your willpower (wrong
   - or everything you told the coach.
 
   Your week is empty from today, and past weeks keep the plan they had. Today then offers **Plan my new week**: the coach rebuilds from your life as it is now, reusing what it still knows (values, sleep, lessons). A backup is taken first, and **Undo** on Today puts everything back.
-- **One-off and term-limited commitments.** A fixed commitment can have a first and a last date. An exam is on its date only, and lectures stop at the end of term. Just tell the coach ("exam on 13 December, 16:30–19:30").
+- **One-off and term-limited commitments.** A fixed commitment can have a first and a last date. An exam is on its date only, and lectures stop at the end of term. Just tell the coach ("exam on 13 December, 16:30–19:30"). A new commitment, city or bedtime applies to your current plan from that day on, without a new plan.
 - **Delete a session** you started and don't want, such as an unfinished interview or a re-plan you abandoned: click the **🗑** at the top of the session, hover over it in the sidebar and click its **🗑**, or use the **Sessions** page. Only the conversation goes. Anything the coach already saved stays: what you told it (in your life map), adopted plans, lessons and if-then plans. A proposed plan you never adopted goes with the session. While the coach is still replying, wait for the reply to finish first.
 - **Sessions** lists every conversation, with where each one stands.
 
@@ -274,12 +295,13 @@ Should your local mosque or app differ by a minute or two, ask the coach to adju
 - **Prayer times:** see [above](#prayer-times-optional).
 - **Reminders:** what to be reminded of and when, running in the background, starting at login, and a test reminder.
 - **Google Calendar:** connect, sync now, disconnect (see [above](#4-the-week-and-your-phones-calendar)).
-- **Data & privacy:** where your files are, with **Open** buttons in the desktop app.
+- **Data & privacy:** where your files are, with **Open** buttons in the desktop app, and **See what the AI receives**.
 
 ![Themes](docs/assets/themes.png)
 
 | Shortcut | What it does |
 |---|---|
+| **Ctrl+K** | Change something by typing it |
 | **Ctrl+B** | Show or hide the sidebar |
 | **Ctrl+,** | Open Settings |
 | **Enter** / **Shift+Enter** | Answer a question / new line |
@@ -295,17 +317,18 @@ The sidebar hides itself in narrow windows; **Ctrl+B** brings it back, and LifeH
 
 ## Your data and privacy
 
-**What stays on your computer:**
+**What is stored on your computer:**
 - **Your life map, plans, tracking and conversations:** plain files readable only by your user account. In the desktop app they're in `~/.config/LifeHarness/data` on Linux, `%APPDATA%\LifeHarness\data` on Windows and `~/Library/Application Support/LifeHarness/data` on macOS (**File → Open data folder**); in browser mode, in the project's `data/` folder.
 - **Your sign-ins and API keys:** in `auth.json` in the same `LifeHarness` folder, readable only by you, and never shown in the app. Disconnecting a provider removes its key.
-- **While Claude Code works:** it reads a copy of the coaching prompt, which includes your life map, from a private folder inside that same `LifeHarness` folder. The copy is deleted when the run ends, and the app clears any leftovers when it starts.
+- **While Claude Code works:** it reads a copy of the coaching prompt, which includes your life map and plan, from a private folder inside that same `LifeHarness` folder. The copy is deleted when the run ends, and the app clears any leftovers when it starts.
 
 **What leaves it:**
-- **During a conversation:** what you write, and your life map, go to the AI provider you connected, and nowhere else.
+- **The coach:** when you talk to the coach, the conversation, your life map, your plan and a summary of what you tracked (the week's report in a review, patterns in your marks, the numbers you logged) go to the AI provider you chose. To read exactly what it would get now, click **Settings → Data & privacy → See what the AI receives**.
+- **The command bar:** what you type goes to that provider only when LifeHarness can't work it out itself and you choose to ask the AI. The next two weeks of your schedule and the goals you measure go with it.
 - **Prayer times:** the city you type is looked up once on OpenStreetMap, and coordinates are kept to about 1 km.
-- **Google Calendar, only if you connect it:** block titles, times and if-then plans for the next 14 days go to the "LifeHarness" calendar in your Google account. The client secret and Google's tokens are stored in `google-calendar.json` beside `auth.json`, readable only by you, and never shown in the app.
+- **Google Calendar, only if you connect it:** for the next 14 days, your blocks and the appointments you add to a day (title, time, note and if-then plan), your deadlines (title, date, time and note) and, with prayer reminders on, prayer times go to the "LifeHarness" calendar in your Google account. The client secret and Google's tokens are stored in `google-calendar.json` beside `auth.json`, readable only by you, and never shown in the app.
 
-**What doesn't happen:** LifeHarness has no analytics and makes no background connections. Its local server only answers your own computer.
+**What doesn't happen:** LifeHarness has no server of its own online and no analytics. The only thing it sends in the background is the Google Calendar sync, if you connect it. The part of it that runs on your computer only answers your computer.
 
 **Backups and deleting:**
 - **Back up:** copy the data folder.
