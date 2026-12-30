@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Message } from "@earendil-works/pi-ai";
+import { weekLabel } from "../core/report";
 import { systemTimezone } from "../core/time";
 import type { BlockSpec, DayChanges, Goal, Plan, Profile, Tracking, WeekSchedule } from "../core/types";
 import type { ReminderSettings } from "../core/reminders";
@@ -123,6 +124,9 @@ export function getProfile(): Profile {
   const p = readJson<Profile | null>("profile.json", null);
   return p ?? { timezone: systemTimezone() };
 }
+/** Keeps versions saved within the same millisecond in order. */
+let row = 0;
+const nextInRow = () => (row++ % 0x10000).toString(16).padStart(4, "0");
 /** Saving keeps the previous version in history/ (the newest 20), so a wrong change, by the AI or by
  *  anyone, can be undone by hand. */
 export function saveProfile(p: Profile) {
@@ -132,7 +136,7 @@ export function saveProfile(p: Profile) {
       const dir = file("history");
       fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true, mode: 0o700 });
       const stamp = new Date().toISOString().replace(/[-:.]/g, "");
-      fs.writeFileSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ dir, `profile-${stamp}-${randomUUID().slice(0, 4)}.json`), fs.readFileSync(/*turbopackIgnore: true*/ cur), { mode: 0o600, flag: "wx" });
+      fs.writeFileSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ dir, `profile-${stamp}-${nextInRow()}.json`), fs.readFileSync(/*turbopackIgnore: true*/ cur), { mode: 0o600, flag: "wx" });
       const all = fs
         .readdirSync(/*turbopackIgnore: true*/ dir)
         .filter((n) => /^profile-\d{8}T\d{9}Z-[0-9a-f]{4}\.json$/.test(n))
@@ -198,6 +202,9 @@ export interface ChatRecord {
   kind: ChatKind;
   title: string;
   phase: Phase;
+  /** kind "review": first day (YYYY-MM-DD) of the week it's about, for every turn. Older sessions
+   *  don't have it (see reviewStartOf in insights.ts). */
+  weekStart?: string;
   createdAt: string;
   updatedAt: string;
   messages: Message[];
@@ -216,13 +223,16 @@ export interface ChatRecord {
   lastErrorDetail?: string;
 }
 
-export function newChat(kind: ChatKind): ChatRecord {
+/** `weekStart`: the week a review is about. */
+export function newChat(kind: ChatKind, weekStart?: string): ChatRecord {
   const now = new Date().toISOString();
+  const week = kind === "review" ? weekStart : undefined;
   const rec: ChatRecord = {
     id: `chat_${Date.now().toString(36)}_${randomUUID().slice(0, 6)}`,
     kind,
-    title: kind === "onboarding" ? "Getting to know you" : kind === "review" ? "Weekly review" : "Re-plan",
+    title: kind === "onboarding" ? "Getting to know you" : kind === "review" ? `Weekly review${week ? ` · ${weekLabel(week)}` : ""}` : "Re-plan",
     phase: kind === "review" ? "review" : kind === "replan" ? "plan" : "intake",
+    ...(week ? { weekStart: week } : {}),
     createdAt: now,
     updatedAt: now,
     messages: [],

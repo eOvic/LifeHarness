@@ -13,7 +13,8 @@ import { addDays, fmt } from "@/src/core/time";
 import type { BlockSpec, DaySchedule, Mark, Plan, Profile } from "@/src/core/types";
 import { applyChange, planChange, planChanged } from "@/src/server/day-changes";
 import { adoptProposal } from "@/src/server/plans";
-import { followProfile, scheduleDay, scheduleWeek, weekReportFor } from "@/src/server/schedule";
+import { reviewFor } from "@/src/server/insights";
+import { followProfile, scheduleDay, scheduleWeek } from "@/src/server/schedule";
 import { nowState } from "@/src/server/focus";
 import * as store from "@/src/server/store";
 import { undoLast } from "@/src/server/undo";
@@ -250,10 +251,10 @@ describe("the plan follows real life", () => {
     store.saveChat(c);
     adoptProposal(c.id);
     expect(nowState().unmarked).toEqual([]);
-    expect(weekReportFor().unmarked).toBe(0);
+    expect(reviewFor(MON).unmarked).toBe(0);
     const tue = addDays(MON, 1);
     markBlock(tue, "block:code", "done"); // done anyway? it counts
-    expect(weekReportFor().marked).toBe(1);
+    expect(reviewFor(MON).marked).toBe(1);
     vi.setSystemTime(noon(tue, "18:00"));
     expect(nowState().unmarked.map((u) => u.title)).toEqual(["Walk"]);
   });

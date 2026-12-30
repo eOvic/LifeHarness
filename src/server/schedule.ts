@@ -8,11 +8,10 @@
 // week start it was adopted with), whatever week the page shows.
 import { applyDayChange } from "../core/day-changes";
 import { snapshotOf } from "../core/profile";
-import { weekReport, type WeekReport } from "../core/report";
 import { buildWeek, weekStats } from "../core/scheduler";
 import { isTimeZone, addDays, nowIn, weekStartOf } from "../core/time";
 import type { DaySchedule, Plan, Profile, ProfileSnapshot, WeekSchedule } from "../core/types";
-import { getDayChanges, getPlans, getProfile, getTracking, savePlans } from "./store";
+import { getDayChanges, getPlans, getProfile, savePlans } from "./store";
 
 export function clock(profile: Profile = getProfile()) {
   const tz = isTimeZone(profile.timezone) ? profile.timezone : "UTC"; // a bad stored zone can't stop the app
@@ -98,11 +97,6 @@ export function scheduleDay(date: string, profile: Profile = getProfile()): { ba
   const build = dayBuilder(profile);
   const base = build.base(date);
   return { base, day: applyDayChange(base, getDayChanges()[date]), plan: build.plan(date) };
-}
-
-export function weekReportFor(start?: string): WeekReport & { schedule: ShownWeek } {
-  const schedule = scheduleWeek(start);
-  return { ...weekReport(schedule.days, getTracking(), schedule.today, schedule.nowMin, getProfile().tasks), schedule };
 }
 
 /** N consecutive weeks of days (for the .ics export). */
