@@ -1,6 +1,7 @@
 // The life map: merging the interviewer's partial updates, and measuring what is still unknown.
-import { isHM, isTimeZone } from "./time";
+import { isDate, isHM, isTimeZone, nowIn } from "./time";
 import { clampDeep, LIST_MAX } from "./limits";
+import { cleanTarget, cleanUnit } from "./outcomes";
 import { DAYS, type Deadline, type FixedCommitment, type Goal, type Profile, type ProfileSnapshot, type Task } from "./types";
 
 export interface ProfilePatch extends Partial<Omit<Profile, "updatedAt" | "lessons">> {
@@ -114,7 +115,11 @@ export function mergeProfile(p: Profile, rawPatch: ProfilePatch): { profile: Pro
     }
     next.values = vals;
   }
-  if (patch.goals) next.goals = upsertById<Goal>(p.goals, patch.goals.map(normalizeGoal), "goal", changes, (g) => g.title);
+  if (patch.goals) {
+    const today = nowIn(next.timezone ?? "UTC").date;
+    const items = patch.goals.map((g) => normalizeGoal(g, p.goals?.find((x) => x.id === g?.id), today));
+    next.goals = upsertById<Goal>(p.goals, items, "goal", changes, (g) => g.title);
+  }
   if (patch.fixed) next.fixed = upsertById<FixedCommitment>(p.fixed, patch.fixed.map(normalizeFixed), "fixed", changes, (f) => f.title);
   if (patch.ifThen) next.ifThen = upsertById(p.ifThen, patch.ifThen, "if-then", changes, (x) => x.then);
   if (patch.tasks) {
@@ -195,8 +200,12 @@ function normalizeDeadline(d: Deadline): Deadline {
   return out;
 }
 
-function normalizeGoal(g: Goal): Goal {
-  const out = { ...g };
+/** `was`: the goal as it stands, if there is one. A bad number, unit or date is dropped, which leaves
+ *  what was there. A goal counts from the day it first gets a number; changing the number later keeps
+ *  that day. */
+function normalizeGoal(g: Goal, was: Goal | undefined, today: string): Goal {
+  const out = stripUndefined({ ...g, target: cleanTarget(g?.target), unit: cleanUnit(g?.unit), progressFrom: isDate(g?.progressFrom) ? g.progressFrom : undefined });
+  if (out.target !== undefined && was?.target === undefined) out.progressFrom ??= today;
   if (out.confidence != null) out.confidence = Math.max(0, Math.min(100, Math.round(Number(out.confidence))));
   if (!out.status) out.status = "active";
   return out;

@@ -43,6 +43,8 @@ const goalSchema = obj(
     kind: enm(["outcome", "learning", "habit"]),
     confidence: num("0-100 self-efficacy"),
     status: enm(["active", "paused", "done", "dropped"]),
+    target: num("The number to reach, e.g. 10 for \"10 pages\". Only when they named a countable amount."),
+    unit: str("What the target counts, in their words: \"pages\", \"km\". Only with a target; the same unit as the parent goal, so it adds up there."),
   },
   ["id", "horizon", "title"],
 );
