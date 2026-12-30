@@ -156,6 +156,9 @@ describe("an honest score", () => {
     // already at its smallest: right after something that held
     const tiny = [{ ...specs[1], durationMin: 10 }, specs[0]];
     expect(nextChange(r, r.insights, tiny)?.text).toBe("Do Reading (10 min) right after Coding.");
+    // never time with people
+    const family = [specs[0], { ...specs[1], category: "relationships" as const }];
+    expect(nextChange({ ...r, blocks: r.blocks.map((b) => (b.title === "Reading" ? { ...b, category: "relationships" as const } : b)) }, r.insights, family)?.from).toBe("none");
     // no longer in the plan: nothing to change there
     expect(nextChange(r, r.insights, [specs[0]])?.from).toBe("none");
   });

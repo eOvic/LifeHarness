@@ -308,7 +308,9 @@ export function nextChange(r: WeekReport, i: Insights, specs: BlockSpec[]): Next
   }
   // One miss says nothing (docs/METHODOLOGY.md §9), so a block needs two before it's worth changing.
   const spec = (b: BlockStat) => specs.find((s) => `block:${s.id}` === b.key);
-  const weak = r.blocks.filter((b) => b.score != null && b.score < HELD && b.half + b.skip >= 2 && spec(b));
+  // What serves a goal first. Time with people is never offered up for cutting: that's for them to say.
+  const serves = (b: BlockStat) => Number(b.core || !!spec(b)?.goalId);
+  const weak = r.blocks.filter((b) => b.score != null && b.score < HELD && b.half + b.skip >= 2 && spec(b) && b.category !== "relationships").sort((a, b) => serves(b) - serves(a));
   const held = r.blocks.filter((b) => b.score === 100 && b.done >= 2).sort((a, b) => b.done - a.done || Number(b.core) - Number(a.core))[0];
   for (const b of weak) {
     const s = spec(b)!;
