@@ -1,11 +1,12 @@
 "use client";
-// The focus timer on Today's "Now" card, and the catch-up sheet for blocks that ended unmarked.
+// The focus timer (on Today's "Now" card, or on a card of its own once its block isn't the current one),
+// and the catch-up sheet for blocks that ended unmarked.
 // Both read /api/now; the tray and the notification buttons change the same state (data/focus.json,
 // tracking.json), and the shell tells the page ("lh:refresh") so everything stays in step.
 import { Check, Play, Plus, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button, cx, Label } from "./ui";
-import { getJson, postJson } from "@/lib/api";
+import { type ApiError, getJson, postJson } from "@/lib/api";
 import type { NowState } from "@/src/server/focus";
 import { suggestMark, type Unmarked } from "@/src/core/now";
 import { fmt } from "@/src/core/time";
@@ -43,46 +44,87 @@ function clock(ms: number) {
   return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
-/** Start / countdown / stop-and-mark for the block under way. */
-export function FocusControls({ date, blockKey, marked }: { date: string; blockKey: string; marked?: MarkStatus }) {
-  const { now } = useNow(15_000);
-  const [tick, setTick] = useState(() => Date.now());
-  const [stopping, setStopping] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const f = now?.focus && now.focus.date === date && now.focus.key === blockKey ? now.focus : null;
-  useEffect(() => {
-    if (!f) return;
-    const t = setInterval(() => setTick(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [f]);
+type Session = NonNullable<NowState["focus"]>;
+
+/** Whose controls go where: the Now card shows the session of its own block, DetachedFocus every other. */
+const isFor = (f: Session, date: string, key?: string) => f.date === date && f.key === key;
+
+function useFocusAction() {
+  const [err, setErr] = useState("");
   const call = async (body: object) => {
-    setErr(null);
+    setErr("");
     try {
       await postJson("/api/focus", body);
-      setStopping(false);
       changed();
     } catch (e) {
       setErr((e as Error).message);
+      if ((e as ApiError).status === 409) changed(); // stopped or started elsewhere: show how it is now
     }
   };
+  return { call, err };
+}
 
-  if (marked && !f) return null;
-  if (!f) {
-    if (now?.focus) return <p className="lh-mono mt-3 text-[11px] text-muted">Focusing on {now.focus.title}</p>;
-    return (
-      <Button size="sm" variant="secondary" className="mt-3" onClick={() => call({ action: "start", date, key: blockKey })} data-lh="focus-start">
+/** Start / countdown / stop-and-mark for the block under way. */
+export function FocusControls({ date, blockKey, marked }: { date: string; blockKey: string; marked?: MarkStatus }) {
+  const { now } = useNow(15_000);
+  const f = now?.focus;
+  if (f && isFor(f, date, blockKey)) return <Timer key={f.id} f={f} />; // also when it's already marked: it must be possible to stop it
+  if (marked) return null;
+  if (f && f.minLeft > 0) return <p className="lh-mono mt-3 text-[11px] text-muted">Focusing on {f.title}</p>;
+  return <StartFocus date={date} blockKey={blockKey} />;
+}
+
+/** The session when it isn't for the current block: its block has ended (perhaps yesterday), was moved or
+ *  let go, or it was extended into the next one. `date` is today; `currentKey` is the block whose
+ *  FocusControls are on the page (leave it out when there are none, so the session always has controls). */
+export function DetachedFocus({ currentKey, date }: { currentKey?: string; date: string }) {
+  const { now } = useNow(15_000);
+  const f = now?.focus;
+  if (!f || isFor(f, date, currentKey)) return null;
+  return <Timer key={f.id} f={f} detached={f.date === date ? f.title : `${f.title} · ${dayLabel(f.date)}`} />;
+}
+
+function StartFocus({ date, blockKey }: { date: string; blockKey: string }) {
+  const { call, err } = useFocusAction();
+  return (
+    <div className="mt-3">
+      <Button size="sm" variant="secondary" onClick={() => call({ action: "start", date, key: blockKey })} data-lh="focus-start">
         <Play className="h-3.5 w-3.5" /> Start focus
       </Button>
-    );
-  }
+      {err && <p className="mt-2 text-xs text-danger">{err}</p>}
+    </div>
+  );
+}
+
+/** The running session: countdown, then how it went. `detached`: its title, for a card of its own, which
+ *  shows every button at once. */
+function Timer({ f, detached }: { f: Session; detached?: string }) {
+  const [tick, setTick] = useState(() => Date.now());
+  const [stopping, setStopping] = useState(false);
+  const { call, err } = useFocusAction();
+  useEffect(() => {
+    const t = setInterval(() => setTick(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const act = (body: object) => call({ ...body, id: f.id }); // this session only, whatever runs by the time it's clicked
+  const extend = () => {
+    setStopping(false);
+    act({ action: "extend", min: 5 });
+  };
   const msLeft = Date.parse(f.endsAt) - tick;
   const total = Date.parse(f.endsAt) - Date.parse(f.startedAt);
   const focused = Math.round((Math.min(tick, Date.parse(f.endsAt)) - Date.parse(f.startedAt)) / 60_000);
   const planned = Math.round(total / 60_000);
   const suggested = suggestMark(focused, planned);
   const over = msLeft <= 0;
+  const more = (
+    <Button size="sm" variant="ghost" onClick={extend} data-lh="focus-extend">
+      <Plus className="h-3.5 w-3.5" /> 5 min
+    </Button>
+  );
   return (
-    <div className="mt-3 rounded-xl border border-accent/40 px-3 py-2.5" data-lh="focus">
+    <div className={cx("border border-accent/40", detached ? "rounded-2xl bg-panel px-5 py-4" : "mt-3 rounded-xl px-3 py-2.5")} data-lh={detached ? "focus-detached" : "focus"}>
+      {detached && <div className="mb-2 truncate text-lg font-semibold text-ink">{detached}</div>}
       <div className="flex items-center justify-between">
         <Label className="text-accent">{over ? "Time's up" : "Focus"}</Label>
         <span className="lh-mono text-[11px] text-muted">
@@ -93,20 +135,24 @@ export function FocusControls({ date, blockKey, marked }: { date: string; blockK
       <div className="mt-2 h-1 overflow-hidden rounded-full bg-hover">
         <div className="h-full rounded-full bg-accent" style={{ width: `${Math.min(100, Math.round(((total - Math.max(0, msLeft)) / total) * 100))}%` }} />
       </div>
-      {over || stopping ? (
+      {over || stopping || detached ? (
         <div className="mt-2.5">
-          <div className="text-[13px] text-muted">How did it go?</div>
-          <div className="mt-1.5 flex gap-1.5">
+          <div className="text-[13px] text-muted">{over || stopping ? "How did it go?" : "Stop and mark it:"}</div>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
             {MARKS.map((m) => (
-              <Button key={m.s} size="sm" variant={m.s === suggested ? "accent" : "secondary"} onClick={() => call({ action: "stop", status: m.s })} data-lh={`focus-mark-${m.s}`}>
+              <Button key={m.s} size="sm" variant={m.s === suggested ? "accent" : "secondary"} onClick={() => act({ action: "stop", status: m.s })} data-lh={`focus-mark-${m.s}`}>
                 {m.icon} {m.label}
               </Button>
             ))}
-            {!over && (
+            {(over || detached) && more}
+            {!over && stopping && (
               <Button size="sm" variant="ghost" onClick={() => setStopping(false)}>
                 Keep going
               </Button>
             )}
+            <Button size="sm" variant="ghost" onClick={() => act({ action: "stop", status: null })} data-lh="focus-end">
+              End without marking
+            </Button>
           </div>
         </div>
       ) : (
@@ -114,9 +160,7 @@ export function FocusControls({ date, blockKey, marked }: { date: string; blockK
           <Button size="sm" variant="secondary" onClick={() => setStopping(true)} data-lh="focus-stop">
             Stop
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => call({ action: "extend", min: 5 })}>
-            <Plus className="h-3.5 w-3.5" /> 5 min
-          </Button>
+          {more}
         </div>
       )}
       {err && <p className="mt-2 text-xs text-danger">{err}</p>}

@@ -521,7 +521,7 @@ async function act(body, path = "/api/track") {
     await apiPost(path, body);
   } catch (err) {
     log(`action failed: ${err.message}`);
-    notify(PRODUCT, "That didn't work. Open Today to try again.", "/today");
+    notify(PRODUCT, err.reason || "That didn't work. Open Today to try again.", "/today");
   }
   pageChanged();
   refreshTray();
@@ -534,41 +534,52 @@ const markItems = (date, key) => [
   { label: "✗ Skipped", click: () => mark(date, key, "skip") },
 ];
 
+/** The block under way: start focus or mark it. */
+function nowItems(s) {
+  const c = s.current;
+  if (!c) return [{ label: "Now: free time", enabled: false }];
+  const items = [{ label: `Now: ${c.title} · ${left(c.end - s.nowMin)} left`, enabled: false }];
+  if (c.tracked && !c.mark) {
+    items.push({ label: "▶ Start focus", click: () => act({ action: "start", date: s.date, key: c.key }, "/api/focus") });
+    items.push({ label: "Mark", submenu: markItems(s.date, c.key) });
+  } else if (c.mark) items.push({ label: `Marked: ${{ done: "✓ done", half: "½ half", skip: "✗ skipped" }[c.mark]}`, enabled: false });
+  return items;
+}
+
 /** The menu from /api/now (null: not loaded yet, only the basics). Labels are the person's own plan,
  *  shown on their own screen; nothing is logged. */
 function setTrayMenu(s) {
   if (!tray) return;
   const items = [];
   if (s) {
-    const c = s.current;
     const f = s.focus;
     if (f) {
-      items.push({ label: `Focus: ${f.title} · ${left(f.minLeft)} left`, enabled: false });
+      const timeUp = f.minLeft <= 0;
+      const stop = (status) => act({ action: "stop", status, id: f.id }, "/api/focus"); // the id: this menu may be older than the session running by then
+      items.push({ label: timeUp ? `Time's up: ${f.title}` : `Focus: ${f.title} · ${left(f.minLeft)} left`, enabled: false });
       items.push({
         label: "Stop and mark",
         submenu: [
-          { label: `As suggested (${f.focusedMin} min focused)`, click: () => act({ action: "stop", status: "suggested" }, "/api/focus") },
+          { label: `As suggested (${f.focusedMin} min focused)`, click: () => stop("suggested") },
           { type: "separator" },
-          ...["done", "half", "skip"].map((st, i) => ({ label: ["✓ Done", "½ Half", "✗ Skipped"][i], click: () => act({ action: "stop", status: st }, "/api/focus") })),
+          ...["done", "half", "skip"].map((st, i) => ({ label: ["✓ Done", "½ Half", "✗ Skipped"][i], click: () => stop(st) })),
+          { type: "separator" },
+          { label: "End without marking", click: () => stop(null) },
         ],
       });
-      items.push({ label: "+5 min", click: () => act({ action: "extend", min: 5 }, "/api/focus") });
-    } else if (c) {
-      items.push({ label: `Now: ${c.title} · ${left(c.end - s.nowMin)} left`, enabled: false });
-      if (c.tracked && !c.mark) {
-        items.push({ label: "▶ Start focus", click: () => act({ action: "start", date: s.date, key: c.key }, "/api/focus") });
-        items.push({ label: "Mark", submenu: markItems(s.date, c.key) });
-      } else if (c.mark) items.push({ label: `Marked: ${{ done: "✓ done", half: "½ half", skip: "✗ skipped" }[c.mark]}`, enabled: false });
-    } else items.push({ label: "Now: free time", enabled: false });
+      items.push({ label: "+5 min", click: () => act({ action: "extend", min: 5, id: f.id }, "/api/focus") });
+      // Time's up on an earlier block: that doesn't hide the one under way.
+      if (timeUp && !(f.date === s.date && f.key === s.current?.key)) items.push({ type: "separator" }, ...nowItems(s));
+    } else items.push(...nowItems(s));
     if (s.next) items.push({ label: `Next: ${s.next.title} at ${hm(s.next.start)}`, enabled: false });
     if (s.unmarked.length) items.push({ label: `Catch up: ${s.unmarked.length} to mark…`, click: () => showApp("/today?catchup=1") });
     items.push({ type: "separator" });
   }
   items.push({ label: `Open ${PRODUCT}`, click: () => showApp() }, { label: "Today", click: () => showApp("/today") }, { type: "separator" }, { label: `Quit ${PRODUCT}`, click: () => app.quit() });
   tray.setContextMenu(Menu.buildFromTemplate(items));
-  const tip = s?.focus ? `Focus: ${s.focus.title} (${left(s.focus.minLeft)} left)` : s?.current ? `Now: ${s.current.title}` : "";
+  const tip = s?.focus ? (s.focus.minLeft > 0 ? `Focus: ${s.focus.title} (${left(s.focus.minLeft)} left)` : `Time's up: ${s.focus.title}`) : s?.current ? `Now: ${s.current.title}` : "";
   tray.setToolTip(tip ? `${PRODUCT} · ${tip}` : PRODUCT);
-  if (isMac) tray.setTitle(s?.focus ? ` ${s.focus.minLeft}m` : ""); // a countdown beside the menu bar icon
+  if (isMac) tray.setTitle(s?.focus?.minLeft ? ` ${s.focus.minLeft}m` : ""); // a countdown beside the menu bar icon
 }
 
 async function refreshTray() {
@@ -654,7 +665,16 @@ function apiPost(p, body) {
         let text = "";
         res.setEncoding("utf8");
         res.on("data", (c) => (text += c));
-        res.on("end", () => (res.statusCode === 200 ? resolve(text ? JSON.parse(text) : {}) : reject(new Error(`${p}: HTTP ${res.statusCode}`))));
+        res.on("end", () => {
+          if (res.statusCode === 200) return resolve(text ? JSON.parse(text) : {});
+          const err = new Error(`${p}: HTTP ${res.statusCode}`); // what's logged: never the reason, which can name a block
+          try {
+            if (res.statusCode === 409) err.reason = JSON.parse(text).error; // words for the person: that session is over, or another one runs
+          } catch {
+            /* no reason given */
+          }
+          reject(err);
+        });
       },
     );
     req.on("error", reject);
@@ -704,12 +724,14 @@ function notify(title, body, page, buttons) {
 function reminderButtons(r) {
   if (!r.block) return [];
   const { date, key } = r.block;
-  if (r.kind === "end")
+  if (r.kind === "end") {
+    const id = r.focusId; // this session only: the notification may be pressed long after
     return [
-      { text: "✓ Done", run: () => act({ action: "stop", status: "done" }, "/api/focus") },
-      { text: "½ Half", run: () => act({ action: "stop", status: "half" }, "/api/focus") },
-      { text: "+5 min", run: () => act({ action: "extend", min: 5 }, "/api/focus") },
+      { text: "✓ Done", run: () => act({ action: "stop", status: "done", id }, "/api/focus") },
+      { text: "½ Half", run: () => act({ action: "stop", status: "half", id }, "/api/focus") },
+      { text: "+5 min", run: () => act({ action: "extend", min: 5, id }, "/api/focus") },
     ];
+  }
   return [
     { text: "▶ Start focus", run: () => act({ action: "start", date, key }, "/api/focus") },
     { text: "✗ Skip", run: () => mark(date, key, "skip") },
