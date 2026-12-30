@@ -2,6 +2,7 @@
 import { StartFreshButton } from "@/components/StartFresh";
 import { Check, ExternalLink, FolderOpen } from "lucide-react";
 import { useEffect, useState } from "react";
+import { AiPreviewButton } from "@/components/AiPreview";
 import { useAppearance } from "@/components/appearance";
 import Connections from "@/components/Connections";
 import GoogleCalendar from "@/components/GoogleCalendar";
@@ -248,9 +249,10 @@ export default function SettingsPage() {
               <Label>Data &amp; privacy</Label>
               <div className="mt-3 space-y-3 text-[14px] leading-relaxed">
                 <p className="text-ink">
-                  Your life map, plans and tracking are plain JSON files on this computer. During a session, the conversation is sent to the AI provider you connected, and
-                  nowhere else.
+                  Your life map, plans, tracking and conversations are plain JSON files on this computer. When you talk to the coach, the conversation, your life map,
+                  your plan and a summary of what you tracked go to the AI provider you chose. What you type in the command bar goes there, with your next two weeks, only when LifeHarness can&apos;t work it out itself and you ask the AI. LifeHarness has no server of its own online and no analytics.
                 </p>
+                <AiPreviewButton />
                 <Folder label="Your data" path={info.dataDir} which="data" />
                 <Folder label="Sign-ins & keys" path={info.configDir} which="config" />
                 <p className="text-muted">Back up by copying the data folder. Keys are stored in auth.json (readable only by you); disconnect a provider to remove its key.</p>
