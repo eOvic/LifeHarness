@@ -10,6 +10,7 @@ import path from "node:path";
 import { snapshotOf } from "../core/profile";
 import type { Plan, Profile } from "../core/types";
 import { planChanged } from "./day-changes";
+import { clearUndo } from "./undo";
 import { DATA_DIR, getPlans, getProfile, readJson, saveProfile, savePlans, saveTracking, writeJson } from "./store";
 
 export interface FreshChoice {
@@ -153,5 +154,6 @@ export function undoFresh(): { restored: string } | null {
   }
   for (const f of COPIED) fs.rmSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ dir, f), { force: true });
   fs.rmdirSync(/*turbopackIgnore: true*/ dir);
+  clearUndo(); // quick changes made in between belong to the plan that just went
   return { restored: last.at };
 }

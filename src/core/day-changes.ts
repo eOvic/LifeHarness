@@ -67,6 +67,10 @@ export function applyDayChange(base: DaySchedule, change?: DayChange | null): Da
   if (!change) return base;
   const dropped = new Set(change.dropped ?? []);
   const letGo: NonNullable<DaySchedule["letGo"]> = [];
+  const release = (b: Span & { key: string; title: string; core?: boolean }) => {
+    const to = change.away?.[b.key];
+    letGo.push({ key: b.key, title: b.title, start: b.start, end: b.end, core: !!b.core, ...(to ? { movedTo: to } : {}) });
+  };
   const shift = new Map<string, number>(); // a fixed commitment's travel goes with it
   const gone = new Set<string>();
   const blocks: ScheduledBlock[] = [];
@@ -76,14 +80,14 @@ export function applyDayChange(base: DaySchedule, change?: DayChange | null): Da
       continue;
     }
     if (dropped.has(b.key)) {
-      letGo.push({ key: b.key, title: b.title, start: b.start, end: b.end, core: b.core });
+      release(b);
       if (b.source === "fixed" && b.refId) gone.add(b.refId);
       continue;
     }
     const m = change.moved?.[b.key];
     if (m && (m.start !== b.start || m.end !== b.end)) {
       if (b.source === "fixed" && b.refId) shift.set(b.refId, m.start - b.start);
-      blocks.push({ ...b, ...m, changed: { was: { start: b.start, end: b.end } } });
+      blocks.push({ ...b, ...m, early: undefined, changed: { was: { start: b.start, end: b.end } } }); // given a new time, it counts again
     } else blocks.push({ ...b });
   }
   let out = blocks.filter((b) => !(b.key.startsWith("travel:") && b.refId && gone.has(b.refId)));
@@ -98,7 +102,11 @@ export function applyDayChange(base: DaySchedule, change?: DayChange | null): Da
     }
   }
   const have = new Set(out.map((b) => b.key));
-  out.push(...(change.added ?? []).filter((a) => !have.has(a.key)).map(toScheduled));
+  for (const a of change.added ?? []) {
+    if (have.has(a.key)) continue;
+    if (dropped.has(a.key)) release(a);
+    else out.push(toScheduled(a));
+  }
   // A prayer break whose commitment is gone is an ordinary prayer again.
   out = out.map((b) => (b.overlay && !out.some((x) => x !== b && !x.overlay && x.source !== "sleep" && hits(x, b)) ? { ...b, overlay: undefined } : b));
   out.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -106,8 +114,9 @@ export function applyDayChange(base: DaySchedule, change?: DayChange | null): Da
   return { ...base, blocks: out, warnings: [...base.warnings.filter((w) => !w.includes('" overlaps "')), ...overlapWarnings(base.date, out)], ...(changed ? { changed: true } : {}), ...(letGo.length ? { letGo } : {}) };
 }
 
-/** What to store so that applyDayChange(base) gives these editable blocks. Null: same as the plan. */
-export function diffChange(base: DaySchedule, blocks: ScheduledBlock[], at: string): DayChange | null {
+/** What to store so that applyDayChange(base) gives these editable blocks. Null: same as the plan.
+ *  `before`: the change these blocks started from. It knows where moved blocks came from and went. */
+export function diffChange(base: DaySchedule, blocks: ScheduledBlock[], at: string, before?: DayChange | null): DayChange | null {
   const planned = base.blocks.filter(editable);
   const now = new Map(blocks.filter(editable).map((b) => [b.key, b]));
   const moved: NonNullable<DayChange["moved"]> = {};
@@ -118,6 +127,7 @@ export function diffChange(base: DaySchedule, blocks: ScheduledBlock[], at: stri
     else if (n.start !== b.start || n.end !== b.end) moved[b.key] = { start: n.start, end: n.end };
     now.delete(b.key);
   }
+  const old = new Map((before?.added ?? []).map((a) => [a.key, a]));
   const added = [...now.values()].map((b): DayBlock => ({
     key: b.key,
     title: b.title,
@@ -129,9 +139,17 @@ export function diffChange(base: DaySchedule, blocks: ScheduledBlock[], at: stri
     ...(b.tracked ? { tracked: true } : {}),
     ...(b.note ? { note: b.note } : {}),
     ...(b.ifThen ? { ifThen: b.ifThen } : {}),
+    ...(old.get(b.key)?.from ? { from: old.get(b.key)!.from } : {}),
   }));
+  // A block moved in from another day and let go here is still listed, so it can be brought back.
+  for (const a of old.values()) {
+    if (!a.from || planned.some((b) => b.key === a.key) || added.some((x) => x.key === a.key)) continue;
+    added.push(a);
+    dropped.push(a.key);
+  }
+  const away = Object.fromEntries(Object.entries(before?.away ?? {}).filter(([k]) => dropped.includes(k)));
   if (!Object.keys(moved).length && !dropped.length && !added.length) return null;
-  return { at, ...(Object.keys(moved).length ? { moved } : {}), ...(dropped.length ? { dropped } : {}), ...(added.length ? { added } : {}) };
+  return { at, ...(Object.keys(moved).length ? { moved } : {}), ...(dropped.length ? { dropped } : {}), ...(Object.keys(away).length ? { away } : {}), ...(added.length ? { added } : {}) };
 }
 
 // ---- previews ----------------------------------------------------------------------------------------
@@ -158,6 +176,8 @@ export interface DayInput {
   /** The plan's day, and the day as it stands (with any earlier change). */
   base: DaySchedule;
   day: DaySchedule;
+  /** That earlier change. */
+  change?: DayChange | null;
   marks?: Record<string, Mark>;
   /** First minute that can still be planned: now on today, 0 on a later day. */
   from: number;
@@ -184,7 +204,7 @@ export function effectText(e: Effect): string {
 }
 
 function finish(i: DayInput, blocks: ScheduledBlock[], warnings: string[] = []): DayPreview {
-  const change = diffChange(i.base, blocks, i.at);
+  const change = diffChange(i.base, blocks, i.at, i.change);
   const day = applyDayChange(i.base, change);
   const before = new Map(i.day.blocks.filter(editable).map((b) => [b.key, b]));
   const effects: Effect[] = [];
@@ -207,6 +227,17 @@ function finish(i: DayInput, blocks: ScheduledBlock[], warnings: string[] = []):
 
 const bedOf = (d: DaySchedule) => Math.min(d.bed, 1440);
 const solid = (b: ScheduledBlock) => b.source !== "sleep" && !b.overlay;
+/** Taken time, for finding a free slot. Prayer breaks count too: they're inside a commitment now, but
+ *  not once it's moved or let go. */
+const taken = (blocks: ScheduledBlock[]) => blocks.filter((b) => b.source !== "sleep").map((b): Interval => [b.start, b.end]);
+/** A commitment with its travel, wherever it is put: they're one thing. */
+function withTravel(all: ScheduledBlock[], b: ScheduledBlock): ScheduledBlock[] {
+  if (b.source !== "fixed") return [b];
+  const trip = (end: "pre" | "post") => all.find((x) => x.key === `travel:${b.refId}:${end}`);
+  const [pre, post] = [trip("pre"), trip("post")];
+  return [...(pre ? [{ ...pre, start: b.start - len(pre), end: b.start }] : []), b, ...(post ? [{ ...post, start: b.end, end: b.end + len(post) }] : [])];
+}
+const isTravelOf = (x: ScheduledBlock, b: ScheduledBlock) => b.source === "fixed" && x.key.startsWith("travel:") && x.refId === b.refId;
 const specOf = (i: DayInput, key: string) => i.specs?.find((s) => `block:${s.id}` === key);
 /** How long the plan makes it (a change may have shortened it already). */
 const fullOf = (i: DayInput, b: ScheduledBlock) => len(i.base.blocks.find((x) => x.key === b.key) ?? b);
@@ -236,32 +267,65 @@ function mustBeOpen(i: DayInput, key: string): ScheduledBlock {
  *  free time nearest its own, shorter if it must, and is let go when nothing is left. */
 function settle(i: DayInput, b: ScheduledBlock, firm: boolean): DayPreview {
   if (b.start < 0 || b.end > 1440 || len(b) < 5) throw new DayChangeError("That time isn't inside the day.");
-  const others = i.day.blocks.filter((x) => x.key !== b.key);
-  const inWay = others.filter((x) => solid(x) && hits(x, b));
+  const others = i.day.blocks.filter((x) => x.key !== b.key && !isTravelOf(x, b));
+  const group = withTravel(i.base.blocks, b);
+  // The plan's own blocks keep clear of prayer breaks too; a commitment or appointment may hold one.
+  const inWay = others.filter((x) => (solid(x) || (x.overlay && !firm)) && group.some((g) => hits(x, g)));
   const stuck = inWay.filter((x) => !flexible(x) || i.marks?.[x.key] || i.keep?.includes(x.key));
   const warnings: string[] = [];
   if (stuck.length) {
     const what = stuck.map((x) => `${x.title} (${fmt(x.start)}–${fmt(x.end)})`).join(" and ");
     if (!firm) {
-      const free = nearestSlot(others.filter(solid).map((x): Interval => [x.start, x.end]), Math.max(i.from, i.day.wake), bedOf(i.day), len(b), b.start);
+      const free = nearestSlot(taken(others), Math.max(i.from, i.day.wake), bedOf(i.day), len(b), b.start);
       throw new DayChangeError(`${fmt(b.start)}–${fmt(b.end)} overlaps ${what}.${free == null ? "" : ` The nearest free time is ${fmt(free)}.`}`);
     }
     warnings.push(`Overlaps ${what}.`);
   }
   if (b.start < i.day.wake || b.end > i.day.bed) warnings.push(`Outside your waking hours (${fmt(i.day.wake)}–${fmt(i.day.bed)}).`);
-  const push = inWay.filter((x) => !stuck.includes(x)).sort((x, y) => Number(y.core) - Number(x.core) || (specOf(i, x.key)?.priority ?? 2) - (specOf(i, y.key)?.priority ?? 2) || x.start - y.start);
-  const placed = [...others.filter((x) => !push.includes(x)), b];
+  const push = inWay.filter((x) => !stuck.includes(x)).sort(byRank(i));
+  return finish(i, makeRoom(i, [...others.filter((x) => !push.includes(x)), ...group], push), warnings);
+}
+
+const byRank = (i: DayInput) => (a: ScheduledBlock, b: ScheduledBlock) => Number(b.core) - Number(a.core) || (specOf(i, a.key)?.priority ?? 2) - (specOf(i, b.key)?.priority ?? 2) || a.start - b.start;
+
+/** Each of `push`, in this order, goes where it is if that's free, else to the free time nearest it, at
+ *  its small version if it must; with no room at all it is left out (let go). */
+function makeRoom(i: DayInput, placed: ScheduledBlock[], push: ScheduledBlock[]): ScheduledBlock[] {
+  const out = [...placed];
+  const lo = Math.max(i.from, i.day.wake);
   for (const x of push) {
-    const busy = placed.filter(solid).map((y): Interval => [y.start, y.end]);
-    const lo = Math.max(i.from, i.day.wake);
+    if (!out.some((y) => y.source !== "sleep" && hits(x, y))) {
+      out.push(x);
+      continue;
+    }
     for (const dur of [len(x), minimumOf(fullOf(i, x), specOf(i, x.key))]) {
-      const at = dur <= len(x) ? nearestSlot(busy, lo, bedOf(i.day), dur, x.start) : null;
+      const at = dur <= len(x) ? nearestSlot(taken(out), lo, bedOf(i.day), dur, x.start) : null;
       if (at == null) continue;
-      placed.push({ ...x, start: at, end: at + dur });
+      out.push({ ...x, start: at, end: at + dur });
       break;
     }
   }
-  return finish(i, placed, warnings);
+  return out;
+}
+
+/** The plan or the person's commitments changed under this day: what now stands in the way of
+ *  something else makes room. What was moved by hand goes first; what is over or marked stays. */
+export function refitDay(i: DayInput): DayPreview {
+  const loose = i.day.blocks.filter((b) => flexible(b) && !b.overlay && !i.marks?.[b.key] && !i.keep?.includes(b.key) && b.end > i.from);
+  const chosen = (b: ScheduledBlock) => Number(!!b.changed);
+  return finish(i, makeRoom(i, i.day.blocks.filter((b) => !loose.includes(b)), loose.sort((a, b) => chosen(b) - chosen(a) || byRank(i)(a, b))));
+}
+
+/** Back to the plan's times and lengths. What was added that day (appointments, blocks moved in from
+ *  another day) and what is marked or focused on stays; `gone`: blocks that must stay away. */
+export function resetDay(i: DayInput, gone: string[] = []): DayPreview {
+  const stays = (b: ScheduledBlock) => !!i.marks?.[b.key] || !!i.keep?.includes(b.key);
+  const here = new Map(i.day.blocks.map((b) => [b.key, b]));
+  const blocks = i.base.blocks.filter((b) => !gone.includes(b.key)).map((b) => (stays(b) ? (here.get(b.key) ?? b) : { ...b }));
+  const visiting = (i.change?.added ?? []).filter((a) => a.from && i.change?.dropped?.includes(a.key)).map(toScheduled); // moved here, then let go
+  const day = applyDayChange(i.base, diffChange(i.base, [...blocks, ...i.day.blocks.filter((b) => b.changed?.once), ...visiting], i.at, i.change));
+  const fitted = refitDay({ ...i, day });
+  return finish(i, fitted.day.blocks);
 }
 
 /** Move a block to a time that day (and give it another length, with `end`). */
@@ -279,6 +343,18 @@ export function addBlock(i: DayInput, a: DayBlock, firm: boolean): DayPreview {
   return settle(i, toScheduled(a), firm);
 }
 
+/** Take a block off this day because it goes to `to`. */
+export function sendAway(i: DayInput, key: string, to: string): DayPreview {
+  const p = dropBlock(i, key);
+  if (i.change?.added?.some((a) => a.key === key)) {
+    // It only stood here for a while: nothing to remember.
+    const change = p.change && diffChange(i.base, p.day.blocks, i.at, { ...i.change, added: i.change.added.filter((a) => a.key !== key) });
+    return { ...p, change, day: applyDayChange(i.base, change) };
+  }
+  const change = { ...p.change!, away: { ...p.change!.away, [key]: to } };
+  return { ...p, change, day: applyDayChange(i.base, change) };
+}
+
 /** Let one block go that day. */
 export function dropBlock(i: DayInput, key: string): DayPreview {
   mustBeOpen(i, key);
@@ -287,13 +363,15 @@ export function dropBlock(i: DayInput, key: string): DayPreview {
 
 /** Bring back a block of the plan that was let go: at its own time, or the nearest free one left. */
 export function restoreBlock(i: DayInput, key: string): DayPreview {
-  const b = i.base.blocks.find((x) => x.key === key);
+  const moved = i.change?.added?.find((x) => x.key === key);
+  const b = i.base.blocks.find((x) => x.key === key) ?? (moved && toScheduled(moved));
   if (!b || i.day.blocks.some((x) => x.key === key)) throw new DayChangeError("There's nothing to bring back.");
-  const busy = i.day.blocks.filter(solid).map((x): Interval => [x.start, x.end]);
+  if (!flexible(b)) return settle(i, { ...b }, true); // a commitment is at its own time; the plan makes room
+  const busy = taken(i.day.blocks);
   const lo = Math.max(i.from, i.day.wake);
   const full = len(b);
   for (const dur of [full, minimumOf(full, specOf(i, key))]) {
-    const at = !flexible(b) ? b.start : nearestSlot(busy, lo, bedOf(i.day), dur, b.start);
+    const at = nearestSlot(busy, lo, bedOf(i.day), dur, b.start);
     if (at != null) return finish(i, [...i.day.blocks, { ...b, start: at, end: at + dur }]);
   }
   throw new DayChangeError(`No free time is left for ${b.title} that day.`);
@@ -303,7 +381,7 @@ export function restoreBlock(i: DayInput, key: string): DayPreview {
 function openBlocks(i: DayInput): ScheduledBlock[] {
   return i.day.blocks
     .filter((b) => flexible(b) && !b.overlay && !i.marks?.[b.key] && !i.keep?.includes(b.key))
-    .sort((a, b) => Number(b.core) - Number(a.core) || (specOf(i, a.key)?.priority ?? 2) - (specOf(i, b.key)?.priority ?? 2) || a.start - b.start);
+    .sort(byRank(i));
 }
 
 /** Let go of every block still to come (a day off). */
@@ -324,7 +402,13 @@ export function sizeDay(i: DayInput, size: "min" | "normal" | "stretch"): DayPre
     if (want < len(b) && spec?.before && !spec.after) b.start = b.end - want; // it leads up to something: keep its end
     else if (want < len(b)) b.end = b.start + want;
     else {
-      const next = Math.min(bedOf(i.day), ...blocks.filter((x) => x !== b && solid(x) && x.start >= b.end).map((x) => x.start));
+      // Made shorter from its start (it leads up to something): it grows back the same way.
+      const plan = i.base.blocks.find((x) => x.key === b.key);
+      if (plan && b.end === plan.end && b.start > plan.start) {
+        const until = Math.max(i.from, ...blocks.filter((x) => x !== b && solid(x) && x.end <= b.start).map((x) => x.end));
+        b.start = Math.max(plan.start, until);
+      }
+      const next = Math.min(bedOf(i.day), ...blocks.filter((x) => x !== b && x.source !== "sleep" && x.start >= b.end).map((x) => x.start));
       b.end = Math.max(b.end, Math.min(b.start + want, next));
     }
   }
@@ -338,11 +422,12 @@ const FILL: Record<Energy, number> = { low: 0.5, normal: 0.7, high: 0.9 };
 /** "Rescue my day": plan what's left of today from now, with the blocks that were missed. The most
  *  important come first; all get shorter together before any is let go. */
 export function rescueDay(i: DayInput, energy: Energy): DayPreview {
-  const open = openBlocks(i);
+  // A meal or a rest that has started isn't missed: nobody marks those.
+  const open = openBlocks(i).filter((b) => b.tracked || b.start >= i.from);
   const lo = Math.max(ceil5(i.from + 5), i.day.wake);
   const hi = bedOf(i.day);
   const rest = i.day.blocks.filter((b) => !open.includes(b));
-  const walls = rest.filter(solid).map((b): Interval => [b.start, b.end]);
+  const walls = taken(rest);
   const room = FILL[energy] * freeIntervals(walls, lo, hi).reduce((s, [a, b]) => s + b - a, 0);
 
   const attempt = (share: number, all: boolean): ScheduledBlock[] | null => {

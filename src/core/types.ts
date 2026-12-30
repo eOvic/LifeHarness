@@ -291,6 +291,8 @@ export interface DayBlock {
   tracked?: boolean;
   note?: string;
   ifThen?: string;
+  /** The day a block of the plan was moved here from. */
+  from?: string;
 }
 
 /** One day's differences from the plan. The plan itself stays as it is. */
@@ -298,8 +300,10 @@ export interface DayChange {
   at: string;
   /** Block key -> its time that day (minutes from 00:00). */
   moved?: Record<string, { start: number; end: number }>;
-  /** Block keys let go that day. */
+  /** Block keys let go that day (also one moved in from another day: it stays in `added`). */
   dropped?: string[];
+  /** Of those, the ones that went to another day: key -> that date. */
+  away?: Record<string, string>;
   added?: DayBlock[];
 }
 /** date -> what differs from the plan */
@@ -318,7 +322,7 @@ export interface DaySchedule {
   /** Changed for this day only (src/core/day-changes.ts). */
   changed?: boolean;
   /** Plan blocks let go that day, with the time they had. */
-  letGo?: { key: string; title: string; start: number; end: number; core: boolean }[];
+  letGo?: { key: string; title: string; start: number; end: number; core: boolean; movedTo?: string }[];
 }
 
 export interface Unplaced {

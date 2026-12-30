@@ -1,8 +1,11 @@
 // Undo for quick changes (a moved block, a rescued day, something typed in the command bar): what the
-// touched items were before, newest last, in data/undo.json. A new plan or a fresh start clears it:
-// the days it would restore belong to the plan before.
+// touched items were before, newest last, in data/undo.json. It takes back today's changes only: by
+// tomorrow, life has moved on around them. A new plan, a fresh start or new facts about the person's
+// life clear it, because the days it would restore belong to what was before.
 import { randomUUID } from "node:crypto";
+import { nowIn } from "../core/time";
 import type { Deadline, DayChange, Mark, Task } from "../core/types";
+import { clock } from "./schedule";
 import { getDayChanges, getPlans, getProfile, getTracking, readJson, saveDayChanges, savePlans, saveProfile, saveTracking, writeJson } from "./store";
 
 const FILE = "undo.json";
@@ -17,6 +20,8 @@ export interface UndoEntry {
   days?: Record<string, DayChange | null>;
   /** date -> key -> the mark before (null: none). */
   marks?: Record<string, Record<string, Mark | null>>;
+  /** date -> key -> when the mark was made: one changed since is left alone. */
+  marked?: Record<string, Record<string, string | null>>;
   /** id -> the item before (null: it was new). */
   tasks?: Record<string, Task | null>;
   deadlines?: Record<string, Deadline | null>;
@@ -25,11 +30,17 @@ export interface UndoEntry {
 }
 
 const list = () => readJson<UndoEntry[]>(FILE, []);
-export const lastUndo = (): UndoEntry | null => list().at(-1) ?? null;
+export function lastUndo(): UndoEntry | null {
+  const e = list().at(-1);
+  const { tz, today } = clock();
+  return e && nowIn(tz, new Date(e.at)).date === today ? e : null;
+}
 export const clearUndo = () => writeJson(FILE, []);
 
-export function remember(e: Omit<UndoEntry, "id" | "at">): UndoEntry {
-  const entry = { id: randomUUID().slice(0, 8), at: new Date().toISOString(), ...e };
+export function remember(e: Omit<UndoEntry, "id" | "at" | "marked">): UndoEntry {
+  const t = getTracking();
+  const marked = e.marks && Object.fromEntries(Object.entries(e.marks).map(([date, keys]) => [date, Object.fromEntries(Object.keys(keys).map((k) => [k, t[date]?.[k]?.at ?? null]))]));
+  const entry = { id: randomUUID().slice(0, 8), at: new Date().toISOString(), ...e, ...(marked ? { marked } : {}) };
   writeJson(FILE, [...list(), entry].slice(-KEEP));
   return entry;
 }
@@ -48,7 +59,7 @@ const restore = <T extends { id: string }>(now: T[] = [], before: Record<string,
 /** Undo the newest change (with `id`: only if it is still the newest). Returns what was undone. */
 export function undoLast(id?: string): UndoEntry | null {
   const all = list();
-  const e = all.at(-1);
+  const e = lastUndo();
   if (!e || (id && e.id !== id)) return null;
   if (e.days) {
     const days = getDayChanges();
@@ -63,6 +74,7 @@ export function undoLast(id?: string): UndoEntry | null {
     for (const [date, keys] of Object.entries(e.marks)) {
       t[date] = { ...(t[date] ?? {}) };
       for (const [key, was] of Object.entries(keys)) {
+        if ((t[date][key]?.at ?? null) !== (e.marked?.[date]?.[key] ?? null)) continue; // marked again since
         if (was) t[date][key] = was;
         else delete t[date][key];
       }

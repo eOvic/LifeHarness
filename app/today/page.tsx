@@ -324,6 +324,7 @@ export default function Today() {
                   {day.letGo.map((b) => (
                     <span key={b.key} className="inline-flex items-center gap-1.5">
                       {b.title}
+                      {b.movedTo && ` (moved to ${new Date(`${b.movedTo}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })})`}
                       {!isPast && (
                         <button type="button" onClick={async () => setErr(await applyDay({ do: "restore", date: day.date, key: b.key }))} className="text-accent hover:underline">
                           bring back

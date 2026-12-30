@@ -173,12 +173,12 @@ Mark each block as you go:
 - **Catch up:** when blocks from the last 7 days ended without a mark, Today says so. Click **Catch up →** for one sheet listing them all: tap ✓ ½ ✗ on each, or **All ✓** for a whole day. The evening check-in opens it too. After a break, **Let them go** stops it asking about everything that has ended so far (those blocks stay unmarked in your history). After **Start fresh** it only asks about blocks from then on.
 - **Be honest:** truthful marks are what the weekly review learns from.
 
-**When the day doesn't go as planned.** These change today only: your plan stays as it is, and **Undo** takes each one back.
+**When the day doesn't go as planned.** These change one day only: your plan stays as it is, and **Undo** takes back what you changed today, one step at a time.
 - **Rescue my day** plans what's left of today. What you missed gets a new time, the most important first. When it doesn't all fit, everything gets shorter before anything is let go, and part of your time stays free. Choose your energy (low, normal, high) and look at the result before you use it.
 - **Lighter day** and **Fuller day** switch the blocks still to come to their small or long version. The small version is half, unless you agreed on another one with the coach.
 - **Adjust** (on the Now card, or the sliders icon on any block) moves a block, changes its length, or lets it go for the day. Other blocks make room; prayers, commitments and anything you've marked never move by themselves.
 - **A block you let go isn't a skip.** The review counts it apart.
-- **Back to the plan** undoes all of a day's changes.
+- **Back to the plan** restores the plan's own times and lengths for that day. What you added (an appointment, a block from another day) stays, and so does anything you've marked.
 
 **Say it instead.** Press **Ctrl+K** (**⌘K** on a Mac), or click **Change something…** in the sidebar, and type what should change: *"dentist tomorrow at 15:00"*, *"move reading after Asr"*, *"no coding today"*, *"pause reading until Sunday"*, *"essay due Friday"*, *"I read 20 pages"*, *"what should I do now?"* You see what it would do, and **Enter** does it. LifeHarness reads these itself, without an AI. When it doesn't understand, you can choose to ask the AI you connected, or start a session with the coach. For now it understands English.
 

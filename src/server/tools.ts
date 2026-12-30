@@ -6,7 +6,7 @@ import { buildWeek, validateBlocks } from "../core/scheduler";
 import { fmt, fmtDuration, nowIn, weekStartOf } from "../core/time";
 import { CATEGORY_KEYS, DAYS, HORIZONS, PRAYERS, type BlockSpec, type Goal, type WeekSchedule } from "../core/types";
 import { PRAYER_METHODS } from "../core/prayer";
-import { followProfile } from "./schedule";
+import { lifeChanged } from "./day-changes";
 import { getProfile, saveProfile, type ChatRecord, type Phase } from "./store";
 
 // ---------------------------------------------------------------------------- schemas
@@ -277,7 +277,7 @@ export async function execUpdateProfile(args: ProfilePatch): Promise<ToolOutcome
   }
   saveProfile(profile);
   // A new city, sleep time or exam moves the plan in force from today on, without a re-plan.
-  const moved = followProfile();
+  const moved = lifeChanged();
   if (moved) notes.push("The adopted plan now follows this from today on (earlier days are unchanged); they don't need a new plan for it.");
   // Deadlines go to the Google calendar (all-day events with phone reminders): send them now.
   if (moved || args.deadlines || args.remove?.deadlines) void import("./google-calendar").then((g) => g.syncSoon()).catch(() => {});

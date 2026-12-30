@@ -9,7 +9,7 @@ import Dialog from "./Dialog";
 import { Button, cx, Label, Segmented, Spinner } from "./ui";
 import { postJson } from "@/lib/api";
 import { editable, minimumOf, type DayAction, type DayPreview, type Effect, type Energy } from "@/src/core/day-changes";
-import { addDays, fmt, fmtDuration, isHM, toMin } from "@/src/core/time";
+import { fmt, fmtDuration, isHM, toMin } from "@/src/core/time";
 import { ONCE_PREFIX, type BlockSpec, type DaySchedule, type ScheduledBlock } from "@/src/core/types";
 
 interface Preview {
@@ -375,8 +375,8 @@ export function DayActions({ day, today, nowMin, marks }: { day: DaySchedule; to
             </Button>
           </>
         )}
-        {day.changed && (
-          <Button size="sm" variant="ghost" onClick={() => run({ do: "reset", date: day.date })} title={`Back to the plan${day.date === addDays(today, 0) ? " for today" : ""}, as it was`} data-lh="day-reset">
+        {(day.letGo || day.blocks.some((b) => b.changed?.was)) && (
+          <Button size="sm" variant="ghost" onClick={() => run({ do: "reset", date: day.date })} title="The plan's own times and lengths again. What you added to the day stays." data-lh="day-reset">
             <RotateCcw className="h-3.5 w-3.5" /> Back to the plan
           </Button>
         )}

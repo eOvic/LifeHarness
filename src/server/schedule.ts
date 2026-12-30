@@ -19,13 +19,16 @@ export function clock(profile: Profile = getProfile()) {
   return { tz, today: now.date, nowMin: now.min, weekStart: profile.weekStart ?? "mon" };
 }
 
-const localOf = (iso: string, tz: string) => nowIn(tz, new Date(iso));
+/** A moment as the clock on the wall showed it then: in the zone the person was in, not where they are
+ *  now. Flying west mustn't move an adoption to the day before and rewrite that day. */
+const localOf = (iso: string, then: ProfileSnapshot | undefined, tz: string) => nowIn(isTimeZone(then?.timezone) ? then.timezone : tz, new Date(iso));
 
-/** The plan version in force on a date (latest adopted on or before it), or null. */
+/** The plan version in force on a date (latest adopted on or before it), or null. `tz`: for plans that
+ *  don't know their own zone. */
 export function planFor(date: string, plans: Plan[], tz: string): Plan | null {
   let found: Plan | null = null;
   for (const p of plans) {
-    if (p.adoptedAt && localOf(p.adoptedAt, tz).date <= date) found = p;
+    if (p.adoptedAt && localOf(p.adoptedAt, p.snapshot, tz).date <= date) found = p;
   }
   return found;
 }
@@ -34,7 +37,7 @@ export function planFor(date: string, plans: Plan[], tz: string): Plan | null {
 function snapshotOn(plan: Plan | null, date: string, tz: string, live: ProfileSnapshot): ProfileSnapshot {
   if (!plan) return live;
   let s = plan.snapshot ?? live;
-  for (const u of plan.updates ?? []) if (localOf(u.at, tz).date <= date) s = u.snapshot;
+  for (const u of plan.updates ?? []) if (localOf(u.at, u.snapshot, tz).date <= date) s = u.snapshot;
   return s;
 }
 
@@ -58,13 +61,13 @@ function dayBuilder(profile: Profile) {
   const governing = (date: string) => (date <= today ? planFor(date, plans, tz) : latest);
   const planned = (plan: Plan | null, date: string): DaySchedule => {
     const day = weekOf(plan, date).days.find((d) => d.date === date)!;
-    const at = plan?.adoptedAt ? localOf(plan.adoptedAt, tz) : null;
+    const at = plan?.adoptedAt ? localOf(plan.adoptedAt, plan.snapshot, tz) : null;
     if (!plan || at?.date !== date) return day;
-    // The day it was adopted: what had already started wasn't asked of them, unless the plan before
-    // this one had it too.
+    // The day it was adopted: what had already started wasn't asked of them, unless it had started in
+    // the plan before this one too.
     const older = plans.slice(0, plans.indexOf(plan));
     const before = planFor(date, older, tz);
-    const asked = new Set(before ? planned(before, date).blocks.filter((b) => !b.early).map((b) => b.key) : []);
+    const asked = new Set(before ? planned(before, date).blocks.filter((b) => !b.early && b.start < at.min).map((b) => b.key) : []);
     return { ...day, blocks: day.blocks.map((b) => (b.tracked && b.start < at.min && !asked.has(b.key) ? { ...b, early: true } : b)) };
   };
   const base = (date: string) => planned(governing(date), date);
@@ -131,7 +134,7 @@ export function followProfile(now = new Date()): boolean {
   const { tz } = clock(profile);
   const today = nowIn(tz, now).date;
   // One update a day is enough: a later one the same day replaces it.
-  plan.updates = [...updates.filter((u) => localOf(u.at, tz).date < today), { at: now.toISOString(), snapshot: live }];
+  plan.updates = [...updates.filter((u) => localOf(u.at, u.snapshot, tz).date < today), { at: now.toISOString(), snapshot: live }];
   savePlans(plans);
   return true;
 }

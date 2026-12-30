@@ -93,7 +93,7 @@ function describe(c: Command): CommandChoice {
   }
 }
 
-const titleOf = (key: string, date: string) => scheduleWeek(date).days[0].blocks.find((b) => b.key === key)?.title;
+const titleOf = (key: string, date: string) => comingDays().find((d) => d.date === date)?.blocks.find((b) => b.key === key)?.title;
 
 /** "What should I do now?": the block under way or the next one, and what matters most and is still open. */
 function answerNow(): string {
@@ -172,7 +172,7 @@ export function checkCommand(input: unknown, c: CommandContext): Command | strin
   const x = (input ?? {}) as Record<string, unknown>;
   const str = (v: unknown, max = 120) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) : "");
   const min = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1440 ? Math.round(v) : isHM(v) ? toMin(v) : undefined);
-  const soon = (d: unknown): d is string => isDate(d) && d >= c.today;
+  const soon = (d: unknown): d is string => isDate(d) && d >= c.today && d <= addDays(c.today, 3650);
   switch (x.kind) {
     case "now":
     case "undo":
@@ -181,7 +181,7 @@ export function checkCommand(input: unknown, c: CommandContext): Command | strin
       return str(x.title) ? { kind: "task", title: str(x.title) } : "The task has no name.";
     case "deadline":
       if (!str(x.title) || !soon(x.date)) return "A deadline needs a name and a date from today on.";
-      return { kind: "deadline", title: str(x.title), date: x.date, ...(isHM(x.time) ? { time: x.time } : {}) };
+      return { kind: "deadline", title: str(x.title), date: x.date, ...(isHM(x.time) && toMin(x.time) < 1440 ? { time: x.time } : {}) };
     case "mark": {
       const day = c.days.find((d) => d.date === x.date);
       const b = day?.blocks.find((k) => k.key === x.key && k.tracked);
@@ -200,7 +200,7 @@ export function checkCommand(input: unknown, c: CommandContext): Command | strin
       if (a.do === "rescue") return a.energy === "low" || a.energy === "normal" || a.energy === "high" ? { kind: "day", action: { do: "rescue", energy: a.energy } } : "Energy is low, normal or high.";
       const date = a.date;
       if (!soon(date)) return "Only today and later days can change.";
-      if (a.until != null && !isDate(a.until)) return "The last day isn't a date.";
+      if (a.until != null && !soon(a.until)) return "The last day isn't a date.";
       const until = isDate(a.until) ? { until: a.until } : {};
       const key = str(a.key, 200);
       switch (a.do) {

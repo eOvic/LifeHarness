@@ -104,6 +104,8 @@ describe("the command bar understands", () => {
     ["I read 20 pages of my book", "progress book 20 12-30"],
     ["ran 5.5 km yesterday", "progress km 5.5 12-29"],
     ["done coding", "mark code done"],
+    ["did 45 min of coding", "mark code done"],
+    ["I finished 3 chapters", "problem: None of your goals counts chapters yet. “Track a number for a goal” on Today adds one."],
     ["coding done", "mark code done"],
     ["half of reading", "mark read half"],
     ["I skipped the reading", "mark read skip"],
@@ -128,6 +130,59 @@ describe("the command bar understands", () => {
     expect(run("skip gym today")).toMatch(/^problem/); // it's on Friday
     expect(run("move fajr to 10:00")).toMatch(/^problem/); // prayers aren't moved
     for (const s of ["", "   ", "hello", "how do I become more disciplined", "rebuild everything around my new job", "swap coding and reading", "💥".repeat(50), "a".repeat(5000)]) expect(run(s), s.slice(0, 30)).toBe("-");
+  });
+});
+
+// Found by a reviewer trying to be misunderstood. Reading a sentence wrong is worse than not reading it.
+describe("the command bar doesn't misread", () => {
+  const table: [string, string][] = [
+    // a length isn't a time, and evenings are in the evening
+    ["study 2h tomorrow at 9:00", "add Study | 12-31 09:00-11:00"],
+    ["gym class tomorrow for 1h at 18:00", "add Gym class | 12-31 18:00-19:00"],
+    ["yoga tomorrow 1h30 at 18:00", "add Yoga | 12-31 18:00-19:30"],
+    ["dinner tonight at 8", "add Dinner | 12-30 20:00-21:00"],
+    ["dentist tomorrow at 3:30", "add Dentist | 12-31 15:30-16:30"],
+    ["train tomorrow at 03:30", "add Train | 12-31 03:30-04:30"],
+    ["meeting tomorrow 2-4pm", "add Meeting | 12-31 14:00-16:00"],
+    ["meeting tomorrow 11-1pm", "add Meeting | 12-31 11:00-13:00"],
+    ["meeting tomorrow at 15h", "add Meeting | 12-31 15:00-16:00"],
+    ["meeting tomorrow 15h30", "add Meeting | 12-31 15:30-16:30"],
+    // dates
+    ["checkup in 2 weeks at 10:00", "add Checkup | 01-13 10:00-11:00"],
+    ["checkup on the 15th at 10:00", "add Checkup | 01-15 10:00-11:00"],
+    ["checkup 13/1 at 10:00", "add Checkup | 01-13 10:00-11:00"],
+    ["checkup 5/6 at 10:00", "ASK"],
+    ["checkup next month at 10:00", "ASK"],
+    ["SAT practice tomorrow at 10:00", "add SAT practice | 12-31 10:00-11:00"],
+    ["buy sun cream friday at 10:00", "add Buy sun cream | 01-01 10:00-11:00"],
+    ["visit the May family saturday at 11:00", "add Visit the May family | 01-02 11:00-12:00"],
+    // errands aren't about the whole day
+    ["drop off the car friday at 9:00", "add Drop off the car | 01-01 09:00-10:00"],
+    ["change the tyres tomorrow at 10:00", "add Change the tyres | 12-31 10:00-11:00"],
+    ["stop at the pharmacy tomorrow at 10:00", "add Stop at the pharmacy | 12-31 10:00-11:00"],
+    ["fix the bike tomorrow at 10:00", "add Fix the bike | 12-31 10:00-11:00"],
+    ["visit my sick aunt friday at 17:00", "add Visit my sick aunt | 01-01 17:00-18:00"],
+    ["empty the dishwasher tomorrow", "deadline Empty the dishwasher 12-31"],
+    ["buy holiday gifts friday", "deadline Buy holiday gifts 01-01"],
+    ["I had a long day", "-"],
+    ["I'm not tired", "-"],
+    ["clear the garage", "-"],
+    // amounts
+    ["ran 1,200 km", "progress km 1200 12-30"],
+    ["ran 1 200 km", "progress km 1200 12-30"],
+    ["ran 5,5 km", "progress km 5.5 12-30"],
+    ["read 20 pages tomorrow", "problem: You can log what you did today or yesterday. For another day, use its number on that day's page."],
+    ["read chapter 3 at 20:00", "add Read chapter 3 | 12-30 20:00-21:00"],
+    ["ran 5 km at 7:00", "progress km 5 12-30"],
+    // "by" is a shift, not a length
+    ["push coding by 30 min", "move code 12-30 09:30"],
+    ["bring coding forward by an hour", "move code 12-30 08:00"],
+    ["extend coding by 30 min", "move code 12-30 09:00-11:00"],
+    ["shorten coding by 30 min", "move code 12-30 09:00-10:00"],
+  ];
+  it.each(table)("%s", (phrase, want) => {
+    if (want === "ASK") expect(run(phrase)).toMatch(/^problem: I'm not sure which day/);
+    else expect(run(phrase)).toBe(want);
   });
 });
 

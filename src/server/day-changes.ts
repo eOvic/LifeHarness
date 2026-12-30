@@ -2,13 +2,13 @@
 // every week. Each is planned first, saving nothing, so the page can show what it will do; applying it
 // remembers what was there for Undo. The rules are in src/core/day-changes.ts.
 import { randomUUID } from "node:crypto";
-import { addBlock, clearDay, DayChangeError, dropBlock, moveBlock, rescueDay, restoreBlock, sizeDay, type DayAction, type DayInput, type DayPreview } from "../core/day-changes";
+import { addBlock, applyDayChange, clearDay, DayChangeError, diffChange, dropBlock, moveBlock, refitDay, rescueDay, resetDay, restoreBlock, sendAway, sizeDay, type DayAction, type DayInput, type DayPreview } from "../core/day-changes";
 import { snapshotOf } from "../core/profile";
 import { buildWeek, normalizeCategory } from "../core/scheduler";
 import { addDays, dayOf, daysBetween, fmt, fmtDuration, isDate, weekStartOf } from "../core/time";
-import { ONCE_PREFIX, type BlockSpec, type DayBlock, type DayChange, type Plan } from "../core/types";
+import { ONCE_PREFIX, type BlockSpec, type DayBlock, type DayChange, type Plan, type ScheduledBlock } from "../core/types";
 import { getFocus } from "./focus";
-import { clock, scheduleDay } from "./schedule";
+import { clock, followProfile, scheduleDay } from "./schedule";
 import { currentPlan, getDayChanges, getPlans, getProfile, getTracking, saveDayChanges, savePlans } from "./store";
 import { clearUndo, remember, type UndoEntry } from "./undo";
 
@@ -21,6 +21,8 @@ export interface PlannedChange {
   notes: string[];
   /** The new plan version, for a change to every week. */
   plan?: Plan;
+  /** Other days this touches without showing anything new on them (where a moved block came from). */
+  also?: Record<string, DayChange | null>;
 }
 
 const MAX_DAYS = 62;
@@ -38,7 +40,7 @@ function input(date: string): DayInput {
   if (daysBetween(today, date) > 366) throw new DayChangeError("That's more than a year away.");
   const { base, day, plan } = scheduleDay(date);
   const focus = getFocus();
-  return { base, day, marks: getTracking()[date], from: date === today ? nowMin : 0, specs: plan?.blocks, keep: focus?.date === date ? [focus.key] : [], at: new Date().toISOString() };
+  return { base, day, change: getDayChanges()[date], marks: getTracking()[date], from: date === today ? nowMin : 0, specs: plan?.blocks, keep: focus?.date === date ? [focus.key] : [], at: new Date().toISOString() };
 }
 
 function datesTo(date: string, until?: string): string[] {
@@ -72,10 +74,16 @@ export function planChange(a: DayAction): PlannedChange {
     }
     case "reset": {
       const i = input(a.date);
-      const change = getDayChanges()[a.date];
-      if (!change) throw new DayChangeError("That day already follows the plan.");
-      const back = scheduleDay(a.date).base;
-      return { label: `Back to the plan: ${nice(a.date, today)}`, days: [{ date: a.date, change: null, day: back, effects: [], warnings: [] }], notes: i.day.blocks.some((b) => b.key.startsWith(ONCE_PREFIX)) ? ["Appointments added to this day are removed too."] : [] };
+      if (!i.day.letGo?.length && !i.day.blocks.some((b) => b.changed?.was)) throw new DayChangeError("That day already follows the plan.");
+      // What went to another day comes back from there, unless it's marked or over there.
+      const others: DayPreview[] = [];
+      const gone: string[] = [];
+      for (const [key, to] of Object.entries(i.change?.away ?? {})) {
+        const p = fetchBack(key, a.date, to);
+        if (p) others.push(p);
+        else gone.push(key);
+      }
+      return { label: `Back to the plan: ${nice(a.date, today)}`, days: [resetDay(i, gone), ...others], notes: i.day.blocks.some((b) => b.changed?.once) ? ["What you added to this day stays."] : [] };
     }
     case "drop": {
       const days: DayPreview[] = [];
@@ -91,8 +99,12 @@ export function planChange(a: DayAction): PlannedChange {
       return { label: `Let go: ${title}, ${nice(a.date, today)}${a.until && a.until !== a.date ? ` to ${nice(a.until, today)}` : ""}`, days, notes: [] };
     }
     case "restore": {
-      const p = restoreBlock(input(a.date), a.key);
-      return { label: `Brought back ${p.day.blocks.find((b) => b.key === a.key)!.title}, ${nice(a.date, today)}`, days: [p], notes: [] };
+      const i = input(a.date);
+      const to = i.change?.away?.[a.key];
+      const there = to ? fetchBack(a.key, a.date, to) : null;
+      if (to && !there) throw new DayChangeError(`It was moved to ${nice(to, today)}, and that's done or over.`);
+      const p = restoreBlock(i, a.key);
+      return { label: `Brought back ${p.day.blocks.find((b) => b.key === a.key)!.title}, ${nice(a.date, today)}`, days: [p, ...(there ? [there] : [])], notes: [] };
     }
     case "add": {
       const title = String(a.title ?? "").trim().slice(0, 120);
@@ -115,14 +127,32 @@ export function planChange(a: DayAction): PlannedChange {
       }
       const b = from.day.blocks.find((x) => x.key === a.key);
       if (b?.source === "fixed") throw new DayChangeError(`${b.title} is a fixed commitment: move it within its day, or tell the coach it changed.`);
-      const left = dropBlock(from, a.key); // also checks that it can be moved
+      const left = sendAway(from, a.key, to); // also checks that it can be moved
       const { start: s, end: e, title, category, goalId, core, tracked, note, ifThen } = b!;
+      const home = from.change?.added?.find((x) => x.key === a.key)?.from ?? a.date;
       const there = addBlock(input(to), { key: a.key, title, category, goalId, core, tracked, note, ifThen, start, end: end ?? start + e - s }, false);
-      return { label: `Moved ${title} to ${nice(to, today)} ${fmt(start)}`, days: [left, there], notes: [] };
+      if (there.change?.added && to !== home) there.change.added = there.change.added.map((x) => (x.key === a.key ? { ...x, from: home } : x));
+      // Moved on from a day it only visited: the day it belongs to must know where it is now.
+      const origin = home !== a.date && home !== to ? getDayChanges()[home] : undefined;
+      const also = origin?.away?.[a.key] ? { [home]: { ...origin, away: { ...origin.away, [a.key]: to } } } : undefined;
+      return { label: `Moved ${title} to ${nice(to, today)} ${fmt(start)}`, days: [left, there], notes: [], ...(also ? { also } : {}) };
     }
     default:
       throw new DayChangeError("Unknown change.");
   }
+}
+
+/** Take a block that was moved from `home` off the day it went to. Null: it must stay there (marked,
+ *  being focused on, or that day is over). */
+function fetchBack(key: string, home: string, to: string): DayPreview | null {
+  if (to < clock().today) return null;
+  const i = input(to);
+  if (i.marks?.[key] || i.keep?.includes(key)) return null;
+  const change = i.change && { ...i.change, added: i.change.added?.filter((a) => !(a.key === key && a.from === home)), dropped: i.change.dropped?.filter((k) => k !== key || i.base.blocks.some((b) => b.key === k)) };
+  const clean = diffChange(i.base, applyDayChange(i.base, change).blocks, i.at, change);
+  const day = applyDayChange(i.base, clean);
+  const was = i.day.blocks.find((b) => b.key === key);
+  return { date: to, change: clean, day, effects: was ? [{ key, title: was.title, core: was.core, kind: "letgo", from: { start: was.start, end: was.end } }] : [], warnings: [] };
 }
 
 /** Put a plan block at this time every week: a new plan version, from today on. */
@@ -135,7 +165,10 @@ function everyWeek(date: string, key: string, start: number, end?: number): Plan
   const i = input(date);
   const now = i.day.blocks.find((b) => b.key === key);
   const { window: _w, earliest: _e, latest: _l, after: _a, before: _b, fill: _f, ...rest } = spec;
-  const durationMin = Math.max(5, (end ?? start + (now ? now.end - now.start : spec.durationMin)) - start);
+  // The plan's own length, unless this very change gives it another: one lighter day mustn't make every
+  // week lighter.
+  const [shown, planned] = [now, i.base.blocks.find((b) => b.key === key)].map((b) => (b ? b.end - b.start : spec.durationMin));
+  const durationMin = Math.max(5, end != null && end - start !== shown ? end - start : planned);
   const pinned: BlockSpec = { ...rest, durationMin, at: fmt(start) };
   const blocks = plan.blocks.map((b) => (b === spec ? pinned : b));
   const snapshot = snapshotOf(profile);
@@ -166,38 +199,80 @@ export function applyChange(a: DayAction): PlannedChange & { undo: UndoEntry } {
   const p = planChange(a);
   const all = getDayChanges();
   const before: Record<string, DayChange | null> = {};
-  if (p.plan) {
+  const put = (date: string, change: DayChange | null) => {
+    if (!(date in before)) before[date] = all[date] ?? null;
+    if (change) all[date] = change;
+    else delete all[date];
+  };
+  if (p.plan && a.do === "move") {
+    const { today, nowMin } = clock();
+    const old = input(today);
     // That block's one-day times from today on would hide its new weekly time.
-    const key = a.do === "move" ? a.key : "";
-    const { today } = clock();
     for (const [date, c] of Object.entries(all)) {
-      if (date < today || !c.moved?.[key]) continue;
-      before[date] = structuredClone(c);
-      delete c.moved[key];
+      if (date < today || !c.moved?.[a.key]) continue;
+      const { [a.key]: _gone, ...moved } = c.moved;
+      put(date, { ...c, moved });
     }
     savePlans([...getPlans(), p.plan]);
+    // Today so far stays as it was: what has started, is marked or is being focused on, and the block
+    // itself when its new time has already passed today.
+    const base = scheduleDay(today).base;
+    const stays = (b: ScheduledBlock) => b.start <= nowMin || !!old.marks?.[b.key] || !!old.keep?.includes(b.key) || (b.key === a.key && a.start <= nowMin);
+    const kept = new Map(old.day.blocks.filter((b) => b.source === "block" && stays(b)).map((b) => [b.key, b]));
+    const day = applyDayChange(base, all[today]);
+    const blocks = [...day.blocks.filter((b) => !kept.has(b.key)), ...kept.values()];
+    put(today, diffChange(base, blocks, old.at, all[today]));
+    saveDayChanges(all);
+    refitDays(all, put);
   } else {
-    for (const d of p.days) {
-      before[d.date] = all[d.date] ?? null;
-      if (d.change) all[d.date] = d.change;
-      else delete all[d.date];
-    }
+    for (const d of p.days) put(d.date, d.change);
+    for (const [date, c] of Object.entries(p.also ?? {})) put(date, c);
   }
   saveDayChanges(all);
   const undo = remember({ label: p.label, days: before, ...(p.plan ? { planVersion: p.plan.version } : {}) });
   return { ...p, undo };
 }
 
+/** The plan or a commitment changed: on days from today on that differ from the plan, what now stands
+ *  in the way of something else makes room. */
+function refitDays(all: Record<string, DayChange>, put: (date: string, change: DayChange | null) => void) {
+  const { today } = clock();
+  for (const date of Object.keys(all).filter((d) => d >= today).sort()) {
+    const i = input(date);
+    const change = refitDay(i).change;
+    const same = (c?: DayChange | null) => JSON.stringify({ ...c, at: "" });
+    if (same(change) !== same(i.change)) put(date, change);
+  }
+}
+
 /** A new plan (or an empty one) applies from today: one-day moves made on the old plan go, but
- *  appointments stay, and so do past days. */
+ *  appointments stay (and the new plan's blocks make room for them), and so do past days. */
 export function planChanged(today = clock().today) {
-  const out = Object.fromEntries(
+  const all = Object.fromEntries(
     Object.entries(getDayChanges()).flatMap(([date, c]): [string, DayChange][] => {
       if (date < today) return [[date, c]];
       const added = c.added?.filter((b) => b.key.startsWith(ONCE_PREFIX));
       return added?.length ? [[date, { at: c.at, added }]] : [];
     }),
   );
-  saveDayChanges(out);
+  saveDayChanges(all);
+  refit(all);
   clearUndo();
+}
+
+/** The life map changed: the plan follows its facts from today on (schedule.ts), and changed days are
+ *  fitted again. Undo is cleared: what it would restore was made around the old facts. */
+export function lifeChanged(): boolean {
+  if (!followProfile()) return false;
+  refit(getDayChanges());
+  clearUndo();
+  return true;
+}
+
+function refit(all: Record<string, DayChange>) {
+  refitDays(all, (date, change) => {
+    if (change) all[date] = change;
+    else delete all[date];
+  });
+  saveDayChanges(all);
 }

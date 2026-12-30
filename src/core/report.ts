@@ -97,9 +97,6 @@ export function weekReport(days: DaySchedule[], tracking: Tracking, today: strin
   };
   // A let-go entry has no category, so whether it's something to mark comes from its other days.
   const known = new Map([...earlier, ...days].flatMap((d) => d.blocks.map((b) => [b.key, b] as const)));
-  // Moved to another day: it left one day (listed as let go there) and stands on another.
-  const movedIn = new Map<string, number>();
-  for (const b of days.flatMap((d) => d.blocks)) if (b.changed?.once) movedIn.set(b.key, (movedIn.get(b.key) ?? 0) + 1);
 
   const dayStats: DayStat[] = [];
   let tot = { done: 0, half: 0, skip: 0, unmarked: 0, letGo: 0 };
@@ -149,12 +146,7 @@ export function weekReport(days: DaySchedule[], tracking: Tracking, today: strin
     }
     for (const g of d.date <= today ? (d.letGo ?? []) : []) {
       const b = known.get(g.key);
-      if (marks[g.key] || (b && !b.tracked)) continue; // marked after all, or a meal: never asked about
-      const moved = movedIn.get(g.key) ?? 0;
-      if (moved) {
-        movedIn.set(g.key, moved - 1);
-        continue;
-      }
+      if (g.movedTo || marks[g.key] || (b && !b.tracked)) continue; // on another day, marked after all, or a meal: never asked about
       rowOf({ key: g.key, title: g.title, category: b?.category ?? "rest", core: g.core }).letGo++;
       ds.letGo++;
     }

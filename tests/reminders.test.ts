@@ -20,7 +20,7 @@ const run = (blocks: ScheduledBlock[], now: string, s = {}, tracking: Tracking =
 describe("reminders", () => {
   it("a plan block: at its start, with its if-then plan", () => {
     const r = run([block({ key: "block:read", title: "Read", start: 540, end: 600, ifThen: "If coffee is ready, I open the book" })], "08:00", { evening: false });
-    expect(r).toEqual([{ id: `block:${DATE}:block:read:0`, at: "2026-11-20T09:00:00.000Z", title: "Read", body: "09:00–10:00 · If coffee is ready, I open the book", path: "/today", block: { date: DATE, key: "block:read" }, kind: "start" }]);
+    expect(r).toEqual([{ id: `block:${DATE}:block:read:540:0`, at: "2026-11-20T09:00:00.000Z", title: "Read", body: "09:00–10:00 · If coffee is ready, I open the book", path: "/today", block: { date: DATE, key: "block:read" }, kind: "start" }]);
   });
 
   it("minutes before, when asked", () => {
@@ -59,7 +59,7 @@ describe("reminders", () => {
 
   it("time window: just due (2 min) still shows; older ones are dropped", () => {
     const blocks = [block({ key: "block:early", start: 480, end: 540 }), block({ key: "block:now", start: 540, end: 600 })];
-    expect(run(blocks, "09:01", { evening: false }).map((r) => r.id)).toEqual([`block:${DATE}:block:now:0`]);
+    expect(run(blocks, "09:01", { evening: false }).map((r) => r.id)).toEqual([`block:${DATE}:block:now:540:0`]);
   });
 
   it("times are the profile's wall clock (Cairo is UTC+2 in November)", () => {

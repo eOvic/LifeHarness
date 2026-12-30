@@ -100,10 +100,12 @@ A day depends only on its date and its plan version, never on which week the pag
 ## Changing one day
 
 `src/core/day-changes.ts` (pure) and `src/server/day-changes.ts` change single days without touching the plan. `day-changes.json` holds what differs from the plan per date: moved, let go, added.
-- **Every change is a preview first** (`planChange`): the new day, the blocks that make room, and what doesn't fit. `applyChange` saves it and remembers what was there (`undo.json`, the last 20).
+- **Every change is a preview first** (`planChange`): the new day, the blocks that make room, and what doesn't fit. `applyChange` saves it and remembers what was there (`undo.json`, the last 20). Undo only reaches back to the start of today, and a new plan or a changed fact clears it: later changes are never undone by accident.
 - **What never moves by itself:** sleep, prayers, commitments, appointments, and anything marked or being focused on. The plan's own blocks make room for each other: nearest free time, then their small version (`minMin`), then let go.
 - **Rescue my day** (`rescueDay`) takes every open block, most important first, and tries full length, three quarters, half, then the small versions, until they all fit in 50–90% of the free time left (by energy). Only then does it let the least important go.
 - **Every week:** the same move can become a new plan version, with the block's `at` set to the time the person chose. The scheduler places those first, within 90 minutes of that time when something is in the way.
+- **A block moved to another day** is remembered on both (`away`, `from`), so it can come home and is never on neither.
+- **When the plan or a commitment changes,** changed days are fitted again (`refitDay`), so nothing is double-booked.
 - **A new plan or a fresh start** drops one-day moves from today on and keeps appointments.
 
 ## The command bar

@@ -67,7 +67,8 @@ export function remindersFor(
       if (b.source === "block" && s.blocks) {
         const lead = Math.max(0, s.before);
         add(
-          { id: `block:${d.date}:${b.key}:${lead}`, title: lead ? `In ${lead} min: ${b.title}` : b.title, body: b.ifThen ? `${time} · ${b.ifThen}` : time, path: "/today", block: { date: d.date, key: b.key }, kind: "start" },
+          // The start is in the id: a block moved or rescued to another time is announced again, at that time.
+          { id: `block:${d.date}:${b.key}:${b.start}:${lead}`, title: lead ? `In ${lead} min: ${b.title}` : b.title, body: b.ifThen ? `${time} · ${b.ifThen}` : time, path: "/today", ...(b.tracked ? { block: { date: d.date, key: b.key } } : {}), kind: "start" }, // no buttons for an appointment: nothing to mark
           zonedToUtc(d.date, b.start - lead, tz),
         );
       } else if (b.source === "prayer" && s.prayers) {
