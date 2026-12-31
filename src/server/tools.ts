@@ -7,7 +7,7 @@ import { fmt, fmtDuration, nowIn, weekStartOf } from "../core/time";
 import { CATEGORY_KEYS, DAYS, HORIZONS, PRAYERS, type BlockSpec, type Goal, type WeekSchedule } from "../core/types";
 import { PRAYER_METHODS } from "../core/prayer";
 import { lifeChanged } from "./day-changes";
-import { getProfile, saveProfile, type ChatRecord, type Phase } from "./store";
+import { currentPlan, getProfile, getTracking, saveProfile, type ChatRecord, type Phase } from "./store";
 
 // ---------------------------------------------------------------------------- schemas
 const str = (description?: string) => ({ type: "string", ...(description ? { description } : {}) });
@@ -74,7 +74,7 @@ const blockSchema = obj(
     durationMin: num(),
     days: arr(day, "Exact days, only when the day matters"),
     timesPerWeek: num("1-7; spread automatically (workdays first). Default 7 = daily."),
-    at: str("HH:MM. Only a time the person chose themselves (they dragged the block there or asked for that exact time). Keep it when you revise a plan that has it; never choose one for them."),
+    at: str("HH:MM. Retain a pin from the same block in the adopted plan. A new pin needs the person's own explicit ‘Block title at HH:MM’. Otherwise omit it and let the scheduler place the block."),
     minMin: num("Minutes of the small version that still counts, for a bad day (the plan's 'rescue' and 'lighter day' use it). Set it for core blocks, from what they told you."),
     stretchMin: num("Minutes of the long version, for a day with extra room (optional)"),
     window: enm(["peak", "morning", "midday", "afternoon", "evening", "any"]),
@@ -258,19 +258,22 @@ function openStrands(): string {
 }
 
 export async function execUpdateProfile(args: ProfilePatch): Promise<ToolOutcome> {
-  const before = getProfile();
-  const { profile, changes } = mergeProfile(before, args);
+  const merge = () => mergeProfile(getProfile(), args, args.goals ? getTracking() : undefined);
+  let { profile, changes } = merge();
   const notes: string[] = [];
   const loc = profile.location;
   const locChanged = args.location && (args.location.city || args.location.country) && args.location.lat == null;
   if (loc && locChanged && loc.city) {
     const hit = await geocode(loc.city, loc.country);
+    // Another tab may have logged a number or changed the profile while the lookup was in flight.
+    ({ profile, changes } = merge());
+    if (profile.location?.city !== loc.city || profile.location?.country !== loc.country) throw new Error("The location changed during lookup. Please retry.");
     if (hit) {
-      profile.location = { ...loc, lat: hit.lat, lon: hit.lon };
+      profile.location = { ...profile.location, lat: hit.lat, lon: hit.lon };
       notes.push(`Geocoded "${loc.city}" -> ${hit.lat}, ${hit.lon} (${hit.label}).`);
       if (!args.timezone) notes.push(`Timezone on file is ${profile.timezone ?? "unset"}. If that isn't where they live, set the IANA timezone (e.g. Asia/Amman).`);
     } else {
-      const { lat: _lat, lon: _lon, ...rest } = loc;
+      const { lat: _lat, lon: _lon, ...rest } = profile.location;
       profile.location = rest; // never keep the previous city's coordinates
       notes.push(`Could not geocode "${loc.city}". Ask for a nearby larger city, or set lat/lon directly.`);
     }
@@ -328,6 +331,32 @@ export function summarizeWeek(w: WeekSchedule, goals: Goal[], blocks: BlockSpec[
   return lines.join("\n");
 }
 
+/** A model's summary, its proposed times and other blocks' clock times are not user choices. */
+function chosenPin(rec: ChatRecord, b: BlockSpec): boolean {
+  if (!b.at) return false;
+  const expected = `${b.title} at ${b.at}`.toLowerCase();
+  const namesIt = (s: string) => {
+    const text = s.trim().toLowerCase().replace(/[.!]$/, "");
+    return text === expected || text.replace(/^(?:please )?(?:put |schedule |pin )?/, "") === expected;
+  };
+  return (
+    rec.messages.some((m) => m.role === "user" && typeof m.content === "string" && namesIt(m.content)) ||
+    Object.values(rec.answers).some((a) => !a.skipped && (a.selected?.some(namesIt) || (a.other && namesIt(a.other))))
+  );
+}
+
+/** Recheck saved drafts too: a pin inherited from an older plan can become stale. */
+export function pinErrors(rec: ChatRecord, blocks: BlockSpec[]): string[] {
+  const old = new Map(currentPlan()?.blocks.map((b) => [b.id, b]));
+  const errors: string[] = [];
+  for (const b of blocks) {
+    const prior = old.get(b.id);
+    if (!b.at || (prior?.at === b.at && prior.title === b.title) || chosenPin(rec, b)) continue;
+    errors.push(`Remove the unconfirmed time on “${b.title}”. Use a window or anchor, or let them pin it on Week.`);
+  }
+  return errors;
+}
+
 export function execProposePlan(rec: ChatRecord, toolCallId: string, args: { approach: string; goals: Goal[]; blocks: BlockSpec[] }): ToolOutcome {
   const profile = getProfile();
   const goals = (args.goals ?? []).map((g) => ({ ...g, status: g.status ?? "active" }));
@@ -335,6 +364,15 @@ export function execProposePlan(rec: ChatRecord, toolCallId: string, args: { app
   const goalIds = [...new Set([...goals.map((g) => g.id), ...(profile.goals ?? []).map((g) => g.id)])];
   const errors = validateBlocks(blocks, (profile.fixed ?? []).map((f) => f.id), goalIds);
   if (!blocks.length) errors.push("No blocks.");
+  errors.push(...pinErrors(rec, blocks));
+  // A proposed unit may conflict with a past log even if the goal has since been removed.
+  if (goals.length) {
+    try {
+      mergeProfile(profile, { goals }, getTracking());
+    } catch (e) {
+      errors.push((e as Error).message);
+    }
+  }
   if (errors.length) return { isError: true, text: `Plan rejected, fix and resend:\n- ${errors.join("\n- ")}` };
 
   const tz = profile.timezone || "UTC";

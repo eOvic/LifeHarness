@@ -1,7 +1,7 @@
 // Measured goals, server side: the count for the pages, logging a day's number, and setting what a goal
 // counts. The rules are in src/core/outcomes.ts. Logs live in tracking.json, so "Start fresh" and its
 // backup handle them with the marks.
-import { AMOUNT_MAX, cleanTarget, cleanUnit, goalProgress, isAmount, LOG_DAYS_BACK, progressKey, shortDate, UNIT_MAX, type GoalProgress } from "../core/outcomes";
+import { AMOUNT_MAX, cleanTarget, cleanUnit, goalProgress, isAmount, LOG_DAYS_BACK, loggedGoalIds, progressKey, reviewPeriod, sameUnit, shortDate, UNIT_MAX, type GoalProgress } from "../core/outcomes";
 import { mergeProfile } from "../core/profile";
 import { addDays, isDate } from "../core/time";
 import type { Goal, Horizon, Mark } from "../core/types";
@@ -15,21 +15,28 @@ export interface Outcomes {
   today: string;
   /** Can a number be logged on this day? (Not in the future, not too long ago.) */
   open: boolean;
-  goals: GoalProgress[];
+  goals: (GoalProgress & { unitLocked: boolean })[];
   /** Active goals that don't count anything yet. */
-  choices: { id: string; title: string; horizon: Horizon; unit?: string }[];
+  choices: { id: string; title: string; horizon: Horizon; unit?: string; unitLocked: boolean }[];
 }
 
 const isOpen = (date: string, today: string) => date <= today && date >= addDays(today, -LOG_DAYS_BACK);
 
-export function getOutcomes(date?: string): Outcomes {
+export function getOutcomes(view?: string | { reviewStart: string }): Outcomes {
   const profile = getProfile();
   const { today, weekStart } = clock(profile);
-  const day = date ?? today;
-  if (!isDate(day)) throw new MarkError("The date must be a real day, as YYYY-MM-DD.");
-  const goals = goalProgress(profile.goals, getTracking(), today, weekStart, day);
+  const requested = typeof view === "object" ? view.reviewStart : view ?? today;
+  if (!isDate(requested)) throw new MarkError("The date must be a real day, as YYYY-MM-DD.");
+  if (typeof view === "object" && requested > today) throw new MarkError("That week hasn't started yet.");
+  const period = typeof view === "object" ? reviewPeriod(requested, today) : undefined;
+  const day = period?.date ?? requested;
+  const tracking = getTracking();
+  const logged = loggedGoalIds(tracking);
+  const goals = goalProgress(profile.goals, tracking, today, weekStart, period ?? day).map((g) => ({ ...g, unitLocked: logged.has(g.id) }));
   const counted = new Set(goals.map((g) => g.id));
-  const choices = (profile.goals ?? []).filter((g) => (g.status ?? "active") === "active" && !counted.has(g.id)).map(({ id, title, horizon, unit }) => ({ id, title, horizon, ...(unit ? { unit } : {}) }));
+  const choices = (profile.goals ?? [])
+    .filter((g) => (g.status ?? "active") === "active" && !counted.has(g.id))
+    .map(({ id, title, horizon, unit }) => ({ id, title, horizon, ...(unit ? { unit } : {}), unitLocked: logged.has(id) }));
   return { date: day, today, open: isOpen(day, today), goals, choices };
 }
 
@@ -49,9 +56,14 @@ function activeGoal(goalId: unknown): Goal {
 
 /** Sets a goal's number for a day (the day's total, replacing what was there); null or 0 removes it.
  *  Returns the mark that was there, or null. */
-export function logAmount(goalId: string, date: string, amount: number | null): Mark | null {
+export function logAmount(goalId: string, date: string, amount: number | null, expectedUnit?: string): Mark | null {
   const goal = activeGoal(goalId);
   if (cleanTarget(goal.target) === undefined) throw new MarkError("That goal doesn't count a number yet.");
+  // A draft can outlive a change in another tab, even before the first log locks the unit.
+  if (expectedUnit !== undefined) {
+    const matches = expectedUnit === "" ? !cleanUnit(goal.unit) : sameUnit(goal.unit, expectedUnit);
+    if (!matches) throw new MarkError("The unit for this goal changed. Refresh before logging a number.", 409);
+  }
   if (!isDate(date)) throw new MarkError("The date must be a real day, as YYYY-MM-DD.");
   const { today } = clock();
   if (date > today) throw new MarkError("That day hasn't come yet.");
@@ -90,7 +102,10 @@ export function setTarget(goalId: string, t: { target: number; unit: string } | 
   }
   if (!isAmount(t.target) || t.target === 0) throw new MarkError(`The number to reach must be more than 0 and at most ${AMOUNT_MAX.toLocaleString("en-GB")}, with at most 2 decimals.`);
   const unit = cleanUnit(t.unit);
-  if (!unit) throw new MarkError("Say what you're counting, like pages, km or hours.");
+  const tracking = getTracking();
+  // A unitless goal with logs can still change its number, but must stay unitless.
+  const keepUnitless = t.unit === "" && !cleanUnit(goal.unit) && loggedGoalIds(tracking).has(goalId);
+  if (!unit && !keepUnitless) throw new MarkError("Say what you're counting, like pages, km or hours.");
   if (t.unit.trim().length > UNIT_MAX) throw new MarkError(`Keep what you're counting under ${UNIT_MAX} characters.`);
-  saveProfile(mergeProfile(profile, { goals: [{ ...goal, target: t.target, unit }] }).profile);
+  saveProfile(mergeProfile(profile, { goals: [{ ...goal, target: t.target, unit }] }, tracking).profile);
 }

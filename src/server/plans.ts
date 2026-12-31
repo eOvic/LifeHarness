@@ -1,9 +1,11 @@
 // Adopting a proposed plan: a new immutable version that applies from today on.
 import { mergeProfile, snapshotOf } from "../core/profile";
-import type { Plan } from "../core/types";
-import { getChat, getPlans, getProfile, saveChat, savePlans, saveProfile } from "./store";
+import { GoalUnitError } from "../core/outcomes";
+import type { Plan, Profile } from "../core/types";
+import { getChat, getPlans, getProfile, getTracking, saveChat, savePlans, saveProfile } from "./store";
 import { TurnError } from "./agent";
 import { planChanged } from "./day-changes";
+import { pinErrors } from "./tools";
 
 export function adoptProposal(chatId: string): Plan {
   const rec = getChat(chatId);
@@ -11,9 +13,17 @@ export function adoptProposal(chatId: string): Plan {
   const prop = rec.proposal;
   if (!prop) throw new TurnError("No plan has been proposed in this session", 409);
   if (prop.adoptedVersion) throw new TurnError(`Already adopted as v${prop.adoptedVersion}`, 409);
+  if (pinErrors(rec, prop.blocks).length) throw new TurnError("This draft has a time you haven't confirmed. Ask the coach to revise it before adopting.", 409);
   const profile = getProfile();
   // The goal tree becomes part of the life map (upsert by id).
-  const merged = mergeProfile(profile, { goals: prop.goals }).profile;
+  let merged: Profile;
+  try {
+    // Recheck on adoption: numbers may have been logged since the proposal was made.
+    merged = mergeProfile(profile, { goals: prop.goals }, getTracking()).profile;
+  } catch (e) {
+    if (e instanceof GoalUnitError) throw new TurnError(e.message, 409);
+    throw e;
+  }
   saveProfile(merged);
   const plans = getPlans();
   const version = (plans[plans.length - 1]?.version ?? 0) + 1;

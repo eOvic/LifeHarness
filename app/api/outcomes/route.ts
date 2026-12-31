@@ -1,3 +1,4 @@
+import { GoalUnitError } from "@/src/core/outcomes";
 import { getOutcomes, logAmount, setTarget } from "@/src/server/outcomes";
 import { MarkError } from "@/src/server/track";
 
@@ -6,29 +7,35 @@ export const dynamic = "force-dynamic";
 
 const refuse = (e: unknown) => {
   if (e instanceof MarkError) return Response.json({ error: e.message }, { status: e.status });
+  if (e instanceof GoalUnitError) return Response.json({ error: e.message }, { status: 409 });
   throw e;
 };
 
-/** ?date=YYYY-MM-DD: every measured goal as it stands, with that day's numbers (default: today). */
+/** ?date=YYYY-MM-DD selects a day to edit (default: today). ?reviewStart=YYYY-MM-DD instead
+ *  shows the selected week's totals and pace as of its last day, or today if still underway. */
 export async function GET(req: Request) {
   try {
-    return Response.json(getOutcomes(new URL(req.url).searchParams.get("date") ?? undefined));
+    const params = new URL(req.url).searchParams;
+    const reviewStart = params.get("reviewStart");
+    if (reviewStart !== null && params.has("date")) throw new MarkError("Choose a date or a review week, not both.");
+    return Response.json(getOutcomes(reviewStart === null ? params.get("date") ?? undefined : { reviewStart }));
   } catch (e) {
     return refuse(e);
   }
 }
 
-/** { log: { goalId, date, amount } }: that day's number (null or 0 removes it).
+/** { log: { goalId, date, amount, unit? } }: that day's number (null or 0 removes it).
  *  { target: { goalId, target, unit } }: what the goal counts (target null stops counting).
  *  Both answer like GET; a log, for the day it was logged on. */
 export async function POST(req: Request) {
   const b = (await req.json().catch(() => null)) as { log?: Record<string, unknown>; target?: Record<string, unknown> } | null;
   try {
     if (b?.log && typeof b.log === "object") {
-      const { goalId, date, amount } = b.log;
+      const { goalId, date, amount, unit } = b.log;
       // Only an explicit null removes: a forgotten field must not.
       if (amount === undefined) throw new MarkError("amount required");
-      logAmount(goalId as string, date as string, amount as number | null);
+      if (unit !== undefined && typeof unit !== "string") throw new MarkError("unit must be text");
+      logAmount(goalId as string, date as string, amount as number | null, unit);
       return Response.json(getOutcomes(date as string));
     }
     if (b?.target && typeof b.target === "object") {

@@ -47,8 +47,25 @@ export const cleanUnit = (u: unknown): string | undefined =>
 const isActive = (g: Goal) => (g.status ?? "active") === "active";
 export const isMeasured = (g: Goal) => isActive(g) && cleanTarget(g.target) !== undefined;
 
+/** A unit belongs to the goal's own logs, even outside the displayed week or after stopping counting.
+ *  Marks (including old ones) need only an amount: the goal is where their unit lives. */
+export function loggedGoalIds(tracking: Tracking): Set<string> {
+  const ids = new Set<string>();
+  for (const day of Object.values(tracking)) {
+    for (const [key, mark] of Object.entries(day ?? {})) {
+      if (key.startsWith(PROGRESS_PREFIX) && typeof mark?.amount === "number" && mark.amount > 0) ids.add(key.slice(PROGRESS_PREFIX.length));
+    }
+  }
+  return ids;
+}
+
+export class GoalUnitError extends Error {}
+
 /** Goals without a unit never add up: nothing says they count the same thing. */
-const sameUnit = (a?: string, b?: string) => !!cleanUnit(a) && cleanUnit(a)!.toLowerCase() === cleanUnit(b)?.toLowerCase();
+export function sameUnit(a?: string, b?: string): boolean {
+  const unit = cleanUnit(a);
+  return !!unit && unit.toLowerCase() === cleanUnit(b)?.toLowerCase();
+}
 
 const NUM = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 });
 export const num = (n: number) => NUM.format(n);
@@ -94,8 +111,17 @@ function goalsAbove(goals: Goal[]): Map<string, string[]> {
   return new Map(goals.map((g) => [g.id, walk(g.id)]));
 }
 
-/** `date`: the day shown (a goal for the week counts that day's week); `today`: the real one. */
-export function goalProgress(goals: Goal[] = [], tracking: Tracking, today: string, weekStart: Day = "mon", date = today): GoalProgress[] {
+/** A review follows the attendance report's exact seven days, even if the preferred week start changes. */
+export function reviewPeriod(start: string, today: string) {
+  const end = addDays(start, 6);
+  return { start, date: end < today ? end : today };
+}
+
+/** A date selects a day to edit, not a cutoff. Only Review freezes the totals and pace at that date. */
+export function goalProgress(goals: Goal[] = [], tracking: Tracking, today: string, weekStart: Day = "mon", view: string | ReturnType<typeof reviewPeriod> = today): GoalProgress[] {
+  const date = typeof view === "string" ? view : view.date;
+  const review = typeof view === "string" ? undefined : view;
+  const paceDay = review?.date ?? today;
   const above = goalsAbove(goals);
   const measured = goals.filter(isMeasured);
   const countsFor = (from: Goal, to: Goal) => from.id === to.id || (!!above.get(from.id)?.includes(to.id) && sameUnit(from.unit, to.unit));
@@ -103,11 +129,11 @@ export function goalProgress(goals: Goal[] = [], tracking: Tracking, today: stri
     const n = tracking[day]?.[progressKey(id)]?.amount;
     return typeof n === "number" && n > 0 && Number.isFinite(n) ? n : 0;
   };
-  const logged = Object.keys(tracking);
+  const logged = Object.keys(tracking).filter((d) => !review || d <= date);
 
   const one = (g: Goal, depth: number): GoalProgress => {
     const weekly = g.horizon === "week";
-    const from = weekly ? weekStartOf(date, weekStart) : isDate(g.progressFrom) ? g.progressFrom : undefined;
+    const from = weekly ? (review?.start ?? weekStartOf(date, weekStart)) : isDate(g.progressFrom) ? g.progressFrom : undefined;
     const until = weekly ? addDays(from!, 6) : undefined;
     // Paused, finished or no longer measured goals still pass on what was logged on them: it was done.
     const sources = goals.filter((x) => countsFor(x, g)).map((x) => x.id);
@@ -118,7 +144,7 @@ export function goalProgress(goals: Goal[] = [], tracking: Tracking, today: stri
     // A number set on Thursday isn't already three days behind: its first week is paced from Thursday.
     const start = weekly && isDate(g.progressFrom) && g.progressFrom > from! ? g.progressFrom : from;
     const end = until ?? (isDate(g.deadline) ? g.deadline : undefined);
-    const pace = paceOf({ total, target, unit, today, start, end, weekly, loggedToday: sumOn(today) > 0 });
+    const pace = paceOf({ total, target, unit, today: paceDay, start, end, weekly, loggedToday: sumOn(paceDay) > 0, closed: paceDay < today });
     return {
       id: g.id,
       title: g.title,
@@ -152,20 +178,22 @@ export interface PaceInput {
   end?: string;
   weekly?: boolean;
   loggedToday: boolean;
+  /** The last day of a past review has ended, whether or not it had a log. */
+  closed?: boolean;
 }
 
 /** Where the count stands against an even pace. Today counts as gone only once something is logged on
  *  it: a morning with nothing logged yet isn't "behind". */
-export function paceOf({ total, target, unit, today, start, end, weekly, loggedToday }: PaceInput): { state: PaceState | null; text: string } {
+export function paceOf({ total, target, unit, today, start, end, weekly, loggedToday, closed }: PaceInput): { state: PaceState | null; text: string } {
   if (total >= target) return { state: "done", text: "done" };
   if (!end || !start || (weekly && start > end)) return { state: null, text: "" }; // no date, or a week from before the number was set
-  if (today > end) {
+  if (today > end || (closed && today === end)) {
     const count = `${num(total)} of ${num(target)}${unit ? ` ${unit}` : ""}`;
-    return { state: "over", text: weekly ? `the week ended at ${count}` : `was due ${shortDate(end)}, now at ${count}` };
+    return { state: "over", text: weekly ? `the week ended at ${count}` : `was due ${shortDate(end)}, ${closed ? "then" : "now"} at ${count}` };
   }
   if (today < start) return { state: null, text: "" }; // a week still to come
   const days = daysBetween(start, end) + 1;
-  const gone = daysBetween(start, today) + (loggedToday ? 1 : 0);
+  const gone = daysBetween(start, today) + (closed || loggedToday ? 1 : 0);
   const left = days - gone;
   const rest = round2(target - total);
   if (left <= 0) return { state: "behind", text: `last day: ${amountText(rest, unit)} to go` };
@@ -177,6 +205,7 @@ export function paceOf({ total, target, unit, today, start, end, weekly, loggedT
   if (Math.abs(diff) < slack) return { state: "on", text: "on pace" };
   if (diff > 0) return { state: "ahead", text: "ahead" };
   const by = whole || -diff >= 10 ? Math.round(-diff) : Number((-diff).toPrecision(2));
+  if (closed) return { state: "behind", text: `${num(by)} behind` }; // no advice for a day that's gone
   return { state: "behind", text: `${num(by)} behind: ${rateText(rest, left, unit, loggedToday)} gets you there` };
 }
 
@@ -193,12 +222,12 @@ function rateText(rest: number, left: number, unit: string, loggedToday: boolean
 export const shortDate = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 
 /** For the coach's prompt, a line per measured goal; "" when there are none. */
-export function progressText(list: GoalProgress[]): string {
+export function progressText(list: GoalProgress[], reviewStart?: string): string {
   return list
     .map((g) => {
       const count = `${num(g.total)} of ${num(g.target)}${g.unit ? ` ${g.unit}` : ""}`;
       const pace = g.state === "over" ? "the date has passed" : g.pace;
-      const since = g.horizon === "week" ? "this week" : g.from ? `since ${g.from}` : "";
+      const since = g.horizon === "week" ? (reviewStart ? `week of ${reviewStart}` : "this week") : g.from ? `since ${g.from}` : "";
       return `${"  ".repeat(g.depth)}- ${g.title} [${g.id}] (${g.horizon}): ${[count, since].filter(Boolean).join(" ")}${pace ? `, ${pace}` : ""}${g.loggable ? "" : " (includes the goals under it)"}`;
     })
     .join("\n");

@@ -161,9 +161,9 @@ const round5 = (n: number) => Math.round(n / 5) * 5;
 const missing = (w: WeekSchedule) => w.unplaced.reduce((n, u) => n + u.wanted - u.placed, 0);
 
 /** The plan for a checked form (readQuickStart), on top of what the life map has. */
-export function quickPlan(q: QuickStartInput, have: Profile, now = new Date()): QuickPlan {
-  // Goals: one per thing. One they already have under the same name is used as it is.
-  const goalIds = new Set((have.goals ?? []).map((g) => g.id));
+export function quickPlan(q: QuickStartInput, have: Profile, now = new Date(), reserved: Iterable<string> = []): QuickPlan {
+  // Starting fresh can remove a goal but retain its logs. Never give those numbers to a new goal.
+  const goalIds = new Set([...reserved, ...(have.goals ?? []).map((g) => g.id)]);
   const added: Goal[] = [];
   const goals = q.items.map((it) => {
     const known = [...(have.goals ?? []), ...added].find((g) => (g.status ?? "active") === "active" && same(g.title, it.title));

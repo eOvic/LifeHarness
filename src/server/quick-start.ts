@@ -1,10 +1,11 @@
 // Quick start, saved: a preview that writes nothing, and adopting it as a normal plan version, the
 // same shape the coach's plans have (src/server/plans.ts). The rules are in src/core/quick-start.ts.
 import { snapshotOf } from "../core/profile";
+import { loggedGoalIds } from "../core/outcomes";
 import { quickPlan, QuickStartError, readQuickStart, type QuickPlan } from "../core/quick-start";
 import type { Plan } from "../core/types";
 import { planChanged } from "./day-changes";
-import { currentPlan, getPlans, getProfile, savePlans, saveProfile } from "./store";
+import { currentPlan, getPlans, getProfile, getTracking, savePlans, saveProfile } from "./store";
 
 export { QuickStartError };
 
@@ -13,7 +14,7 @@ function prepare(raw: unknown): QuickPlan {
   const plan = currentPlan();
   if (plan && !plan.cleared) throw new QuickStartError("You already have a plan. Change it with the coach, or use Start fresh on the Week page first.", 409);
   const have = getProfile();
-  return quickPlan(readQuickStart(raw, have), have);
+  return quickPlan(readQuickStart(raw, have), have, new Date(), loggedGoalIds(getTracking()));
 }
 
 /** The week this form gives, and what doesn't fit. Saves nothing. */

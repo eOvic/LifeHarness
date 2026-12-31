@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { coverageText } from "../core/profile";
 import { patternsText } from "../core/insights";
-import { goalProgress, progressText } from "../core/outcomes";
+import { goalProgress, progressText, reviewPeriod } from "../core/outcomes";
 import { reportText, weekLabel } from "../core/report";
 import { fmt, nowIn } from "../core/time";
 import type { Plan, Profile } from "../core/types";
@@ -58,12 +58,13 @@ export function liveContext(rec: ChatRecord, profile: Profile = getProfile()): s
   const plan = currentPlan();
   if (plan) parts.push(`## Adopted plan (v${plan.version})`, "```json\n" + planText(plan, tz) + "\n```");
   else parts.push("## Adopted plan", "None yet.");
-  const progress = progressText(goalProgress(profile.goals, getTracking(), today, profile.weekStart));
-  if (progress) parts.push("## Goals with a number (what they logged themselves)", progress);
+  // The same week for attendance, logged totals and pace on every turn, even weeks later.
+  const r = rec.phase === "review" ? reviewFor(reviewStartOf(rec)) : undefined;
+  const period = r && reviewPeriod(r.start, today);
+  const progress = progressText(goalProgress(profile.goals, getTracking(), today, profile.weekStart, period), period?.start);
+  if (progress) parts.push(`## Goals with a number (what they logged themselves${period ? `, as of ${period.date}` : ""})`, progress);
   if (rec.intakeSummary && rec.phase !== "intake") parts.push("## Intake summary", JSON.stringify(rec.intakeSummary, null, 1));
-  if (rec.phase === "review") {
-    // The week they were looking at when they started, on every turn: not whatever week it is by now.
-    const r = reviewFor(reviewStartOf(rec));
+  if (r) {
     const which = r.start === r.thisWeek ? "the current week, not over yet" : "a past week";
     parts.push(`## Tracking report for ${weekLabel(r.start)} (${r.start} to ${r.end}, ${which})`, reportText(r));
     parts.push("## Patterns in their marks (up to 8 weeks, ending with that week)", patternsText(r.insights));

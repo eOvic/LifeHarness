@@ -17,7 +17,7 @@ const quiet = "text-[13px] text-muted underline-offset-2 transition hover:text-i
 /** Which form is open: a goal's id, or NEW for a goal that doesn't count anything yet. */
 const NEW = "+";
 
-export default function OutcomeProgress({ date, compact, onChange }: { date?: string; compact?: boolean; onChange?: () => void }) {
+export default function OutcomeProgress({ date, reviewStart, compact, onChange }: { date?: string; reviewStart?: string; compact?: boolean; onChange?: () => void }) {
   const [data, setData] = useState<Outcomes | null>(null);
   const [err, setErr] = useState("");
   const [form, setForm] = useState<string | null>(null);
@@ -27,14 +27,15 @@ export default function OutcomeProgress({ date, compact, onChange }: { date?: st
   const load = useCallback(async () => {
     const n = ++asked.current;
     try {
-      const x = await getJson<Outcomes>(`/api/outcomes${date ? `?date=${date}` : ""}`);
+      const query = reviewStart ? `?reviewStart=${reviewStart}` : date ? `?date=${date}` : "";
+      const x = await getJson<Outcomes>(`/api/outcomes${query}`);
       if (n !== asked.current) return;
       setData(x);
       setErr("");
     } catch (e) {
       if (n === asked.current) setErr((e as Error).message);
     }
-  }, [date]);
+  }, [date, reviewStart]);
   useEffect(() => {
     load();
     window.addEventListener("lh:refresh", load);
@@ -77,7 +78,7 @@ export default function OutcomeProgress({ date, compact, onChange }: { date?: st
   return (
     <section data-lh="outcomes" className="rounded-2xl border border-line bg-panel px-5 py-4">
       <div className="flex items-center justify-between gap-2">
-        <Label>Progress</Label>
+        <Label>Progress{reviewStart && data.date < data.today ? ` as of ${day}` : ""}</Label>
         {data.open && <span className="lh-mono text-[11px] text-muted">done {day}</span>}
       </div>
       <ul className="mt-1">
@@ -100,7 +101,7 @@ export default function OutcomeProgress({ date, compact, onChange }: { date?: st
               <span className="lh-mono min-w-0 break-words text-[11.5px] text-muted">
                 <span className="text-ink">{num(g.total)}</span> / {num(g.target)} {g.unit}
               </span>
-              <DayNumber key={`${g.id}|${data.date}`} g={g} date={data.date} day={day} open={data.open} onSave={(amount) => send({ log: { goalId: g.id, date: data.date, amount } })} />
+              <DayNumber key={`${g.id}|${data.date}|${g.unit}`} g={g} date={data.date} day={day} open={data.open} onSave={(amount) => send({ log: { goalId: g.id, date: data.date, amount, unit: g.unit } })} />
             </div>
             <div
               role="progressbar"
@@ -215,7 +216,7 @@ function DayNumber({ g, date, day, open, onSave }: { g: GoalProgress; date: stri
 }
 
 /** What a goal counts: a number and a word for it. With `goal`, changes that goal's. */
-function TargetForm({ goal, choices, onSave, onClose }: { goal?: GoalProgress; choices: Outcomes["choices"]; onSave: (body: object) => Promise<void>; onClose: () => void }) {
+function TargetForm({ goal, choices, onSave, onClose }: { goal?: Outcomes["goals"][number]; choices: Outcomes["choices"]; onSave: (body: object) => Promise<void>; onClose: () => void }) {
   const [id, setId] = useState(goal?.id ?? choices[0]?.id ?? "");
   const [target, setTarget] = useState(goal ? String(goal.target) : "");
   const [unit, setUnit] = useState<string | null>(goal ? goal.unit : null); // null: the goal's earlier unit, if it had one
@@ -223,7 +224,8 @@ function TargetForm({ goal, choices, onSave, onClose }: { goal?: GoalProgress; c
   const [err, setErr] = useState("");
   const picked = goal ?? choices.find((c) => c.id === id) ?? choices[0];
   if (!picked) return null;
-  const word = unit ?? picked.unit ?? "";
+  const word = (picked.unitLocked ? picked.unit : unit ?? picked.unit) ?? "";
+  const hasUnit = picked.unitLocked || !!word.trim();
   const n = parseAmount(target);
   const weekly = picked.horizon === "week";
 
@@ -247,13 +249,22 @@ function TargetForm({ goal, choices, onSave, onClose }: { goal?: GoalProgress; c
       className="space-y-2"
       onSubmit={(e) => {
         e.preventDefault();
-        if (n && word.trim()) send({ target: n, unit: word });
+        if (n && hasUnit) send({ target: n, unit: word });
       }}
     >
       {!goal && (
         <label className="block">
           <span className="text-[12.5px] text-muted">Goal</span>
-          <select value={picked.id} onChange={(e) => setId(e.target.value)} className={cx(field, "mt-0.5 block w-full")} data-lh="outcome-goal">
+          <select
+            value={picked.id}
+            onChange={(e) => {
+              setId(e.target.value);
+              setUnit(null);
+              setErr("");
+            }}
+            className={cx(field, "mt-0.5 block w-full")}
+            data-lh="outcome-goal"
+          >
             {choices.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.title}
@@ -269,12 +280,15 @@ function TargetForm({ goal, choices, onSave, onClose }: { goal?: GoalProgress; c
         </label>
         <label className="block">
           <span className="text-[12.5px] text-muted">Of what</span>
-          <input value={word} onChange={(e) => setUnit(e.target.value)} maxLength={UNIT_MAX} autoComplete="off" placeholder="pages" className={cx(field, "mt-0.5 block w-full")} data-lh="outcome-unit" />
+          <input value={word} readOnly={picked.unitLocked} onChange={(e) => setUnit(e.target.value)} maxLength={UNIT_MAX} autoComplete="off" placeholder={picked.unitLocked ? "No unit" : "pages"} className={cx(field, "mt-0.5 block w-full")} data-lh="outcome-unit" />
         </label>
       </div>
-      <p className="text-[12.5px] leading-snug text-muted">{weekly ? "Counts one week at a time." : goal ? "What you've logged so far still counts." : "Counts what you log from today on."}</p>
+      <p className="text-[12.5px] leading-snug text-muted">
+        {weekly ? "Counts one week at a time." : goal ? "What you've logged so far still counts." : "Counts what you log from today on."}
+        {picked.unitLocked && " The unit is locked to protect logged numbers. Use a new goal to count something else."}
+      </p>
       <div className="flex flex-wrap items-center gap-1.5">
-        <Button type="submit" size="sm" variant="primary" disabled={busy || !n || !word.trim()} data-lh="outcome-save">
+        <Button type="submit" size="sm" variant="primary" disabled={busy || !n || !hasUnit} data-lh="outcome-save">
           Save
         </Button>
         <Button size="sm" variant="ghost" onClick={onClose}>

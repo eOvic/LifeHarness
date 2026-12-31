@@ -154,7 +154,7 @@ export default function Review() {
 
           {/* How far they got, beside how often they showed up. As of that week's last day, or today. */}
           <div className="mt-8">
-            <OutcomeProgress date={r.start === r.thisWeek ? undefined : r.end} />
+            <OutcomeProgress key={r.start} reviewStart={r.start} />
           </div>
 
           {!empty && (

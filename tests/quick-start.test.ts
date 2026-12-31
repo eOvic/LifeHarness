@@ -92,6 +92,18 @@ describe("quick start", () => {
     expect(w.days.flatMap((d) => d.blocks).filter((b) => b.source === "block").every((b) => b.start >= 7 * 60)).toBe(true);
   });
 
+  it("does not reuse an id with amounts from a removed goal", async () => {
+    const history = { "2026-12-28": { "goal:read": { status: "done", at: "", category: "routine", core: false, title: "Old book", amount: 30 } } } as const;
+    store.saveTracking(history);
+    try {
+      const { body } = await send(form(), true);
+      expect(body.plan.goals[0].id).toBe("read-2");
+      expect(store.getTracking()).toEqual(history);
+    } finally {
+      store.saveTracking({});
+    }
+  });
+
   it("a double click makes one version; an active plan is refused, dry run too", async () => {
     const both = await Promise.all([send(form(), true), send(form(), true)]);
     expect(both.map((r) => r.status).sort()).toEqual([200, 409]);

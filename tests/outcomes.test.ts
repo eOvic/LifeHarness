@@ -7,15 +7,19 @@ vi.hoisted(() => {
   const dir = process.getBuiltinModule("node:fs").mkdtempSync(process.getBuiltinModule("node:path").join(process.getBuiltinModule("node:os").tmpdir(), "lh-outcomes-"));
   process.env.LIFEHARNESS_DATA_DIR = dir;
 });
+vi.mock("@/src/server/google-calendar", () => ({ syncSoon: vi.fn() }));
 import { GET, POST } from "@/app/api/outcomes/route";
-import { goalProgress, paceOf, parseAmount, progressText, type PaceInput } from "@/src/core/outcomes";
+import { POST as updateProfile } from "@/app/api/profile/route";
+import { goalProgress, GoalUnitError, paceOf, parseAmount, progressText, type PaceInput } from "@/src/core/outcomes";
 import { mergeProfile } from "@/src/core/profile";
 import { addDays } from "@/src/core/time";
 import type { Goal, Plan, Profile, Tracking } from "@/src/core/types";
 import { startFresh, undoFresh } from "@/src/server/fresh";
 import { reviewFor } from "@/src/server/insights";
 import { getOutcomes, logAmount, measuredGoals, setTarget } from "@/src/server/outcomes";
+import { liveContext } from "@/src/server/prompts";
 import * as store from "@/src/server/store";
+import { execUpdateProfile } from "@/src/server/tools";
 import { markBlock } from "@/src/server/track";
 
 afterAll(() => fs.rmSync(process.env.LIFEHARNESS_DATA_DIR!, { recursive: true, force: true }));
@@ -188,6 +192,63 @@ describe("measured goals (saved)", () => {
     expect(getOutcomes(TODAY).goals[0]).toMatchObject({ amount: 0, total: 3 });
   });
 
+  it("locks the unit, not the target, for the editor, coach and profile merge, even after stopping", async () => {
+    setTarget("run", { target: 60, unit: "minutes" });
+    logAmount("run", MON, 30);
+    const change: Goal = { id: "run", title: "Run", horizon: "week", target: 5, unit: "hours" };
+    const request = () => post({ target: { goalId: "run", target: 5, unit: "hours" } });
+    expect(getOutcomes().goals[0]).toMatchObject({ total: 30, unit: "minutes", unitLocked: true });
+    expect(await request()).toMatchObject({ status: 409, body: { error: expect.stringMatching(/unit.*logged.*minutes.*new goal/) } });
+    expect(() => mergeProfile(store.getProfile(), { goals: [change] })).toThrow(GoalUnitError);
+    const settings = await updateProfile(new Request("http://x/api/profile", { method: "POST", body: JSON.stringify({ goals: [change] }) }));
+    expect(settings.status).toBeGreaterThanOrEqual(400);
+    expect(settings.status).toBeLessThan(500);
+    expect(await settings.json()).toMatchObject({ error: expect.stringMatching(/logged numbers/) });
+    await expect(execUpdateProfile({ goals: [change] })).rejects.toThrow(/logged numbers/);
+    expect(saved("run")).toMatchObject({ target: 60, unit: "minutes" });
+    setTarget("run", null);
+    expect(getOutcomes().choices.find((g) => g.id === "run")).toMatchObject({ unit: "minutes", unitLocked: true });
+    expect((await request()).status).toBe(409);
+    await expect(execUpdateProfile({ goals: [change] })).rejects.toThrow(/logged numbers/);
+    expect(saved("run").target).toBeUndefined();
+    setTarget("run", { target: 45, unit: " MINUTES " });
+    store.saveProfile(mergeProfile(store.getProfile(), { goals: [{ ...change, target: 90, unit: "minutes" }] }).profile);
+    expect(getOutcomes().goals[0]).toMatchObject({ total: 30, target: 90, unit: "minutes" });
+  });
+
+  it("checks old, untagged logs outside the visible week, including a removed id", () => {
+    setTarget("run", { target: 60, unit: "minutes" });
+    const history = logs({ "2026-09-01": { run: 30 } });
+    store.saveTracking(history);
+    expect(getOutcomes().goals[0]).toMatchObject({ total: 0, unitLocked: true });
+    expect(() => setTarget("run", { target: 5, unit: "hours" })).toThrow(GoalUnitError);
+    const patch = { goals: [{ ...saved("run"), target: 5, unit: "hours" }] };
+    expect(() => mergeProfile(store.getProfile(), patch, history)).toThrow(GoalUnitError);
+    const removed = mergeProfile(store.getProfile(), { remove: { goals: ["run"] } }, history).profile;
+    expect(() => mergeProfile(removed, patch, history)).toThrow(/new goal id/);
+    expect(mergeProfile(store.getProfile(), patch, {}).profile.goals?.[1].unit).toBe("hours");
+  });
+
+  it("allows a correction before the first number but refuses a stale draft with the old unit", async () => {
+    setTarget("run", { target: 60, unit: "minutes" });
+    setTarget("run", { target: 5, unit: "hours" });
+    expect(getOutcomes().goals[0]).toMatchObject({ unit: "hours", unitLocked: false });
+    expect((await post({ log: { goalId: "run", date: TODAY, amount: 30, unit: "minutes" } })).status).toBe(409);
+    expect(store.getTracking()).toEqual({});
+    logAmount("run", TODAY, 0.5, "hours");
+    logAmount("run", TODAY, null, "hours");
+    setTarget("run", { target: 90, unit: "minutes" });
+    expect(getOutcomes().goals[0]).toMatchObject({ total: 0, unit: "minutes", unitLocked: false });
+  });
+
+  it("keeps an unlabeled number unlabeled while allowing a new target", () => {
+    store.saveProfile({ ...profile, goals: [goal("run", { unit: undefined })] });
+    logAmount("run", TODAY, 3);
+    expect(() => setTarget("run", { target: 5, unit: "hours" })).toThrow(GoalUnitError);
+    setTarget("run", { target: 5, unit: "" });
+    expect(getOutcomes().goals[0]).toMatchObject({ total: 3, target: 5, unit: "", unitLocked: true });
+  });
+
   it("lists the goals that take a number, and those that don't have one yet", () => {
     setTarget("run", { target: 20, unit: "km" });
     expect(measuredGoals()).toEqual([{ id: "run", title: "Run", unit: "km" }]);
@@ -238,6 +299,61 @@ describe("measured goals (saved)", () => {
     expect((await (await GET(new Request(`http://x/api/outcomes?date=${addDays(TODAY, 1)}`))).json()).open).toBe(false);
   });
 
+  it("reviews weekly and cumulative progress through the selected week's end, not the day being edited", async () => {
+    const start = "2026-12-21";
+    const end = "2026-12-27";
+    const month = goal("month", { progressFrom: "2026-12-20", deadline: "2026-12-29" });
+    const week = goal("week", { parentId: "month", horizon: "week" });
+    const book = goal("book", { progressFrom: undefined, deadline: "2026-12-31" });
+    store.saveProfile({ ...profile, goals: [month, week, book] });
+    store.saveTracking(logs({ [start]: { week: 4 }, [end]: { book: 4 }, [TODAY]: { week: 6, book: 6 } }));
+    const report = reviewFor(start);
+    const r = await GET(new Request(`http://x/api/outcomes?reviewStart=${report.start}`));
+    expect(await r.json()).toMatchObject({
+      date: report.end,
+      today: TODAY,
+      open: true,
+      goals: [
+        { id: "month", total: 4, pace: "4 behind", state: "behind" }, // eight full days, even with no log on the last one
+        { id: "week", total: 4, pace: "the week ended at 4 of 10 pages", state: "over" },
+        { id: "book", total: 4, amount: 4 },
+      ],
+    });
+    const edit = await GET(new Request(`http://x/api/outcomes?date=${end}`));
+    expect(await edit.json()).toMatchObject({ date: end, goals: [{ total: 10, state: "done" }, { total: 4 }, { total: 10, amount: 4 }] });
+    expect(getOutcomes({ reviewStart: MON })).toMatchObject({ date: TODAY, goals: [{ total: 10 }, { total: 6 }, { total: 10 }] });
+    expect(getOutcomes(MON).goals[1]).toMatchObject({ total: 6, amount: 0 }); // the day's editor still counts the full week
+
+    const chat = store.newChat("review", start);
+    const check = () => {
+      const text = liveContext(chat);
+      expect(text).toContain(`as of ${report.end}`);
+      expect(text).toContain(`(${report.start} to ${report.end}, a past week)`);
+      expect(text).toContain("[month] (month): 4 of 10 pages since 2026-12-20, 4 behind");
+      expect(text).toContain(`[week] (week): 4 of 10 pages week of ${start}`);
+      expect(text).toContain("[book] (month): 4 of 10 pages");
+      expect(text).not.toMatch(/(?:10|6) of 10 pages/);
+    };
+    check();
+    expect(liveContext(store.newChat("replan"))).toContain("[week] (week): 6 of 10 pages this week");
+    // A later turn still follows the report's dates, not the new preferred first day of the week.
+    store.saveProfile({ ...store.getProfile(), weekStart: "sun" });
+    vi.setSystemTime(new Date("2027-01-15T12:00:00Z"));
+    check();
+  });
+
+  it("keeps the earlier month but not an earlier week, and cuts off an ongoing review at local today", () => {
+    store.saveProfile({ ...profile, goals: [goal("month"), goal("week", { horizon: "week", parentId: "month" })] });
+    store.saveTracking(logs({ "2026-12-27": { week: 3 }, [TODAY]: { week: 2 }, "2026-12-31": { week: 5 } }));
+    expect(getOutcomes({ reviewStart: MON })).toMatchObject({ date: TODAY, goals: [{ total: 5 }, { total: 2, amount: 2 }] });
+  });
+
+  it("rejects invalid or ambiguous review periods", async () => {
+    for (const query of ["reviewStart=soon", "reviewStart=2027-01-01", `reviewStart=${MON}&date=${TODAY}`]) {
+      expect((await GET(new Request(`http://x/api/outcomes?${query}`))).status).toBe(400);
+    }
+  });
+
   it("never changes the week's score", () => {
     markBlock(MON, "block:read", "half");
     setTarget("run", { target: 20, unit: "km" });
@@ -256,8 +372,9 @@ describe("measured goals (saved)", () => {
     setTarget("bit", null);
     expect(store.getTracking()).toEqual(logged);
     expect([saved("bit").target, saved("bit").progressFrom]).toEqual([undefined, undefined]);
-    expect(getOutcomes().goals).toMatchObject([{ id: "book", total: 4, loggable: true }]);
-    setTarget("bit", { target: 5, unit: "pages" });
+    expect(getOutcomes().goals).toMatchObject([{ id: "book", total: 4, loggable: true, unitLocked: false }]);
+    expect(() => setTarget("bit", { target: 5, unit: "chapters" })).toThrow(GoalUnitError);
+    setTarget("bit", { target: 5, unit: "Pages" });
     expect(getOutcomes().goals.map((g) => g.total)).toEqual([4, 4]);
   });
 

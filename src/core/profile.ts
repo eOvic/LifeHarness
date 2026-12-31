@@ -1,8 +1,8 @@
 // The life map: merging the interviewer's partial updates, and measuring what is still unknown.
 import { isDate, isHM, isTimeZone, nowIn } from "./time";
 import { clampDeep, LIST_MAX } from "./limits";
-import { cleanTarget, cleanUnit } from "./outcomes";
-import { DAYS, type Deadline, type FixedCommitment, type Goal, type Profile, type ProfileSnapshot, type Task } from "./types";
+import { cleanTarget, cleanUnit, GoalUnitError, loggedGoalIds, sameUnit } from "./outcomes";
+import { DAYS, type Deadline, type FixedCommitment, type Goal, type Profile, type ProfileSnapshot, type Task, type Tracking } from "./types";
 
 export interface ProfilePatch extends Partial<Omit<Profile, "updatedAt" | "lessons">> {
   remove?: {
@@ -60,7 +60,9 @@ function stripUndefined<T extends object>(o: T): T {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 }
 
-export function mergeProfile(p: Profile, rawPatch: ProfilePatch): { profile: Profile; changes: string[] } {
+/** Without the marks, changing an existing unit isn't safe. Pass tracking to allow corrections before
+ *  the first log and to check new ids against logs left behind by removed goals. */
+export function mergeProfile(p: Profile, rawPatch: ProfilePatch, tracking?: Tracking): { profile: Profile; changes: string[] } {
   const patch = clampDeep(rawPatch ?? {}); // sizes and nesting bounded: it all goes into every prompt
   const changes: string[] = [];
   const next: Profile = { ...p };
@@ -117,7 +119,21 @@ export function mergeProfile(p: Profile, rawPatch: ProfilePatch): { profile: Pro
   }
   if (patch.goals) {
     const today = nowIn(next.timezone ?? "UTC").date;
-    const items = patch.goals.map((g) => normalizeGoal(g, p.goals?.find((x) => x.id === g?.id), today));
+    const logged = tracking && loggedGoalIds(tracking);
+    const items = patch.goals.map((g) => {
+      const was = p.goals?.find((x) => x.id === g?.id);
+      const item = normalizeGoal(g, was, today);
+      if (!was) {
+        if (logged?.has(item.id)) throw new GoalUnitError(`An earlier goal has numbers logged under “${item.id}”. Use a new goal id.`);
+        return item;
+      }
+      const locked = logged ? logged.has(item.id) : was.target !== undefined || !!was.unit;
+      if (locked && item.unit && !sameUnit(was.unit, item.unit)) {
+        const keep = was.unit ? `Keep the unit “${was.unit}”` : "Keep the numbers unitless";
+        throw new GoalUnitError(`Changing the unit for “${was.title}” could relabel logged numbers. ${keep} or use a new goal.`);
+      }
+      return item;
+    });
     next.goals = upsertById<Goal>(p.goals, items, "goal", changes, (g) => g.title);
   }
   if (patch.fixed) next.fixed = upsertById<FixedCommitment>(p.fixed, patch.fixed.map(normalizeFixed), "fixed", changes, (f) => f.title);
