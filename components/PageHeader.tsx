@@ -6,10 +6,10 @@ import { cx, IconButton } from "./ui";
 
 /** The 60px band at the top of every page. In the desktop app it is also the window's title bar. */
 export default function PageHeader({ title, meta, right }: { title: ReactNode; meta?: ReactNode; right?: ReactNode }) {
-  const { sidebarOpen, toggleSidebar, mac } = useShell();
+  const { sidebarOpen, toggleSidebar, mac, demo } = useShell();
   return (
     <header className={cx("lh-drag lh-wco-pad @container flex h-[60px] shrink-0 items-center gap-3 border-b border-line pl-5", !sidebarOpen && "lh-traffic")}>
-      {!sidebarOpen && (
+      {!sidebarOpen && !demo && (
         <IconButton onClick={toggleSidebar} title={`Show sidebar (${shortcut(mac, "B")})`} className="-ml-2">
           <PanelLeftOpen />
         </IconButton>

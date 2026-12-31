@@ -55,13 +55,16 @@ function Bar({ initial, onClose }: { initial: string; onClose: () => void }) {
   const [err, setErr] = useState<{ text: string; connect?: boolean } | null>(null);
   const [at, setAt] = useState(0);
   const newest = useRef(0);
-  const enterWaits = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
   const words = text.trim();
 
   const read = useCallback(async (t: string, ask = false) => {
     const id = ++newest.current;
     setErr(null);
-    if (ask) setAsking(true);
+    if (ask) {
+      input.current?.focus(); // the button disappears while we wait
+      setAsking(true);
+    }
     try {
       const r = await postJson<CommandReply>("/api/command", { text: t, ask });
       if (id !== newest.current) return; // typed on since
@@ -70,7 +73,7 @@ function Bar({ initial, onClose }: { initial: string; onClose: () => void }) {
     } catch (e) {
       if (id === newest.current) setErr({ text: (e as Error).message, connect: (e as ApiError).action === "connect" });
     } finally {
-      if (ask) setAsking(false);
+      if (ask && id === newest.current) setAsking(false);
     }
   }, []);
   useEffect(() => {
@@ -90,10 +93,14 @@ function Bar({ initial, onClose }: { initial: string; onClose: () => void }) {
     if (running.current) return;
     running.current = true;
     try {
-      const r = await postJson<{ done: string; undo: string | null }>("/api/command", { run: c.command });
+      const r = await postJson<{ done: string; undo: string | null }>("/api/command", { run: c.command, previewId: c.previewId });
       announce(r.done, r.undo);
       onClose();
     } catch (e) {
+      if ((c.previewId || c.command.kind === "progress") && (e as ApiError).status === 409 && input.current?.value.trim() === words) {
+        setReply(null);
+        void read(words); // refresh locally; another AI request always needs a new opt-in
+      }
       setErr({ text: (e as Error).message });
       running.current = false;
     }
@@ -118,27 +125,27 @@ function Bar({ initial, onClose }: { initial: string; onClose: () => void }) {
     : [
         ...(current?.choices ?? []).map((c): Row => ({ label: c.label, details: c.details, problem: c.problem, run: () => (c.problem ? undefined : doIt(c)) })),
         ...(page ? [{ label: `Go to ${page[0].charAt(0).toUpperCase()}${page[0].slice(1)}`, run: () => go(page[1]) }] : []),
-        ...(current?.canAsk && words.length > 3
-          ? [
-              { label: "Ask the AI to work it out", details: ["Sends these words and your next two weeks of schedule to the AI you connected."], icon: "ask" as const, run: () => read(words, true) },
-              { label: "Talk it through with the coach", details: ["For new goals or a different routine."], icon: "coach" as const, run: coach },
-            ]
-          : []),
       ];
+  // Enter in the input is for local choices only. These require activating the button itself,
+  // even after hovering it, using the arrow keys, or pressing Enter as a preview arrives.
+  const fallback: Row[] = current?.canAsk && words.length > 3
+    ? [
+        {
+          label: "Ask the AI to work it out",
+          details: ["Sends your request, current date and time, 14-day schedule and measured goal titles, IDs and units to your AI. Keyboard: Tab, then Enter."],
+          icon: "ask",
+          run: () => read(words, true),
+        },
+        { label: "Talk it through with the coach", details: ["For new goals or a different routine."], icon: "coach", run: coach },
+      ]
+    : [];
   const pick = Math.min(at, rows.length - 1);
-  const enter = () => {
-    if (asking) return;
-    if (words && !current && !page) enterWaits.current = true; // pressed before the preview arrived: show it first
-    else void rows[pick]?.run();
-  };
-  useEffect(() => {
-    if (current) enterWaits.current = false;
-  }, [current]);
 
   return (
     <Dialog title="Change something" onClose={onClose} width={620} top data-lh="command">
       <div className="flex items-center gap-3 border-b border-line px-5">
         <input
+          ref={input}
           data-autofocus
           data-lh="command-input"
           aria-label="What should change?"
@@ -153,7 +160,7 @@ function Bar({ initial, onClose }: { initial: string; onClose: () => void }) {
               if (rows.length) setAt((pick + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length);
             } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              enter();
+              if (!asking && !e.repeat) void rows[pick]?.run();
             }
           }}
           placeholder="What should change?"
@@ -183,15 +190,15 @@ function Bar({ initial, onClose }: { initial: string; onClose: () => void }) {
         {(current?.choices.length ?? 0) > 1 && <p className="px-3 pb-1 pt-1.5 text-[12.5px] text-muted">Which one?</p>}
         <ul>
           {!asking &&
-            rows.map((r, i) => (
+            [...rows, ...fallback].map((r, i) => (
               <li key={`${i}${r.label}`}>
                 <button
                   type="button"
-                  onMouseMove={() => setAt(i)}
+                  onMouseMove={i < rows.length ? () => setAt(i) : undefined}
                   onClick={() => void r.run()}
                   aria-disabled={!!r.problem}
                   data-lh="command-row"
-                  className={cx("flex w-full items-start gap-3 rounded-lg px-3 py-2 text-left transition", i === pick && "bg-hover")}
+                  className={cx("flex w-full items-start gap-3 rounded-lg px-3 py-2 text-left transition hover:bg-hover focus-visible:bg-hover focus-visible:ring-1 focus-visible:ring-accent", i === pick && "bg-hover")}
                 >
                   {r.icon && (r.icon === "ask" ? <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-accent" /> : <MessageCircle className="mt-0.5 h-4 w-4 shrink-0 text-accent" />)}
                   <span className="min-w-0 flex-1">

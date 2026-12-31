@@ -250,7 +250,7 @@ export default function SettingsPage() {
               <div className="mt-3 space-y-3 text-[14px] leading-relaxed">
                 <p className="text-ink">
                   Your life map, plans, tracking and conversations are plain JSON files on this computer. When you talk to the coach, the conversation, your life map,
-                  your plan and a summary of what you tracked go to the AI provider you chose. What you type in the command bar goes there, with your next two weeks, only when LifeHarness can&apos;t work it out itself and you ask the AI. LifeHarness has no server of its own online and no analytics.
+                  your plan and a summary of what you tracked go to the AI provider you chose. The command bar works locally unless you choose Ask the AI. That sends your text, current date and time, 14 days of your schedule and measured goal names, IDs and units. LifeHarness has no server of its own online and no analytics.
                 </p>
                 <AiPreviewButton />
                 <Folder label="Your data" path={info.dataDir} which="data" />

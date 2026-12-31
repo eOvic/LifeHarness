@@ -103,8 +103,11 @@ function findRange(s: string, c: CommandContext): Found<Dates> | null {
   if (m && end) {
     const start = findDate(s.slice(0, m.index), c);
     const date = start?.value.date ?? c.today;
-    const last = end.value.date <= date ? addDays(end.value.date, 7) : end.value.date;
     const included = m[1] === "to" || m[1] === "through";
+    // A bare weekday can wrap around (Monday to Wednesday). Never move a written date by a
+    // week, or turn an inclusive one-day range into eight days.
+    const wrap = end.value.date < date && new RegExp(`^(?:on )?${WEEKDAY}$`).test(m[2]);
+    const last = wrap ? addDays(end.value.date, 7) : end.value.date;
     const before = (start?.rest ?? s.slice(0, m.index).trim()).replace(/\bfrom$/, "");
     return { value: { date, until: included ? last : addDays(last, -1) }, rest: `${before} ${end.rest}`.trim() };
   }
@@ -112,7 +115,7 @@ function findRange(s: string, c: CommandContext): Found<Dates> | null {
   if (lasting) {
     const rest = cut(s, lasting);
     const start = findDate(rest, c);
-    const n = (Number(lasting[1]) || 1) * (lasting[2] === "week" ? 7 : 1);
+    const n = (lasting[1] === "a" || lasting[1] === "one" ? 1 : Number(lasting[1])) * (lasting[2] === "week" ? 7 : 1);
     const date = start?.value.date ?? c.today;
     return { value: { date, until: addDays(date, n - 1) }, rest: start?.rest ?? rest };
   }
@@ -133,6 +136,8 @@ function clockOf([h, m, ap, h2, ap2, word]: (string | undefined)[]): number | nu
 
 /** Words that say it's after noon: "dinner at 8", "tonight at 9". */
 const LATE = /\b(?:tonight|evening|night|dinner|afternoon)\b/;
+// findDate consumes some of these ("tomorrow evening"). A date alone is not the whole scope.
+const DAY_PART = /\b(?:morning|afternoon|evening|night|tonight|noon|midday|midnight)s?\b/;
 
 /** "at 15:00", "3pm", "from 14:00 to 16:00", "2-4pm", "at 5". Without am or pm, 1 to 6 means the
  *  afternoon ("3:30", but "03:30" is as written), and so does any hour beside "tonight" or "dinner". */
@@ -204,6 +209,12 @@ const alike = (a: string, b: string) => {
   return short >= 3 && (x.startsWith(y) || y.startsWith(x)) ? 0.85 : 0;
 };
 
+/** Does this part of a request name the thing the proposal is about? */
+export function mentionsTitle(text: string, title: string): boolean {
+  const names = words(title);
+  return words(text).some((w) => names.some((t) => alike(w, t) > 0));
+}
+
 /** The blocks these words name, in time order; several when they fit equally well. */
 export function matchBlocks(name: string, blocks: ScheduledBlock[]): ScheduledBlock[] {
   const q = words(name);
@@ -259,7 +270,8 @@ export function parseCommand(input: string, c: CommandContext): Parsed {
   const when = findRange(s, c);
   const date = when?.value.date ?? c.today;
   const until = when?.value.until;
-  const said = (when?.rest ?? s).replace(/\b(?:on|for|from|today|now|right now|again)$/, "").trim();
+  const undated = when?.rest ?? s;
+  const said = undated.replace(/\b(?:on|for|from|today|now|right now|again)$/, "").trim();
   const is = (re: string) => new RegExp(`^(?:${re})$`).test(said);
   const I = "(?:i'm |i am |i |i've |i have |we're |we are |i'll be |we'll be |feeling |feel )*";
   const VERY = "(?:so |very |really |too |a bit |completely |just )*";
@@ -274,45 +286,68 @@ export function parseCommand(input: string, c: CommandContext): Parsed {
   const wish = "(?:give me |make (?:it |this |the day )?|have |need |i need |i want |plan )?(?:an? |the )?";
   const size = is(`${wish}(?:light(?:er)?|eas(?:y|ier)|short(?:er)?|minimum|minimal|small(?:er)?)(?: day)?|lighten(?: (?:it|my day|the day))?`) ? "min" : is(`${wish}(?:full(?:er)?|ambitious|big(?:ger)?|longer)(?: day)?`) ? "stretch" : is(`${wish}(?:normal|usual)(?: day)?`) ? "normal" : null;
   if (size) return one({ kind: "day", action: { do: "size", date, size } });
-  if (
+  const clear =
     is(`(?:${I}|take |have |give me )?(?:the |a |my )?(?:day|days|week) off`) ||
     is("(?:clear|empty|free up)(?: (?:my|the|this))?(?: (?:day|days|week|schedule|calendar|evening|afternoon))?(?: (?:on|for))?") ||
     is("(?:cancel|skip|clear|drop) everything(?: (?:on|for))?|nothing(?: (?:on|for|planned))?|no (?:blocks|plans)(?: (?:on|for))?") ||
-    (when && is(`${I}(?:travell?ing|away|off|on (?:a )?(?:holidays?|vacation|leave|trip))(?: (?:on|for|from))?`))
-  )
+    (when && is(`${I}(?:travell?ing|away|off|on (?:a )?(?:holidays?|vacation|leave|trip))(?: (?:on|for|from))?`));
+  const wholeDaysOnly = "I can only clear whole days. To keep part of a day, name the block to skip instead.";
+  if (clear) {
+    if (DAY_PART.test(s) || findDate(undated, c) || /\b(?:days|week|from|now)\b/.test(undated) || (until && until < date)) return say(wholeDaysOnly);
     return one({ kind: "day", action: { do: "clear", date, ...(until ? { until } : {}) } });
+  }
+  // Don't reinterpret an unsupported window as a new appointment or deadline.
+  if (/^(?:clear|empty|free up|(?:cancel|skip|drop) everything|no (?:blocks|plans)|nothing|day off)\b/.test(s) && (DAY_PART.test(s) || findTime(s) || /\b(?:after|before|between|except|until|from)\b/.test(undated))) return say(wholeDaysOnly);
 
   // ---- what was done ----
-  const did = s.match(/^(?:i(?:'ve| have)? )?(?:just |already )?(?:finished|completed|done(?: with)?|did|read|wrote|ran|walked|studied|memori[sz]ed|revised|logged?|\+)\s*(.+)$/);
+  // Yesterday is valid for a number, but never for a block mark. Read it separately from
+  // forward-looking dates so that “coding was half done yesterday” gets a useful refusal too.
+  const yesterday = /\byesterday\b/.test(undated);
+  const report = undated.replace(/\byesterday\b/g, "").replace(/\s+/g, " ").trim();
+  const finished = report.match(/^(?:i(?:'ve| have)? )?(?:just |already )?((?:finished|completed|done(?: with)?|did|read|wrote|ran|walked|studied|memori[sz]ed|revised|log(?:ged)?)\s+|\+\s*)(.+)$/);
+  const did = finished?.[2];
   const timed = !!findTime(s);
   // "1,200 words" and "1 200 words" are twelve hundred; "5,5 km" and "5.5 km" are five and a half.
-  const amount = (did?.[1] ?? s).match(/(?<![\d.,])(\d{1,3}(?:[ ,]\d{3})+|\d+(?:[.,]\d{1,2})?)\s*(?:more )?([\p{L}]+)/u);
-  if (amount && (did || /^\+?\d/.test(s))) {
-    const unit = stem(amount[2]);
-    const goals = (c.measured ?? []).filter((g) => words(g.unit).some((u) => stem(u) === unit || alike(u, amount[2]) > 0));
-    const when = findDate(s, c)?.value.date ?? (/\byesterday\b/.test(s) ? addDays(c.today, -1) : c.today);
+  const amount = (did ?? report).match(/(?<![\d.,])(\d{1,3}(?:[ ,]\d{3})+|\d+(?:[.,]\d{1,2})?)\s*(?:more )?([\p{L}]+)/u);
+  if (amount && (did || /^\+?\d/.test(report))) {
+    // Units aren't fuzzy block titles: “miles” mustn't match “millilitres”.
+    const unit = amount[2];
+    const goals = (c.measured ?? []).filter((g) => {
+      const u = g.unit.toLowerCase();
+      return u === unit || u === `${unit}s` || unit === `${u}s`;
+    });
     if (goals.length) {
-      if (when !== c.today && when !== addDays(c.today, -1)) return say("You can log what you did today or yesterday. For another day, use its number on that day's page.");
+      const logDate = yesterday ? addDays(c.today, -1) : date;
+      if (until || (when && yesterday) || findDate(report, c) || /\b(?:last|every|ago)\b|\d[/-]\d/.test(report) || (logDate !== c.today && logDate !== addDays(c.today, -1)))
+        return say("You can log what you did today or yesterday. For another day, use its number on that day's page.");
       const n = /^\d{1,3}(?:[ ,]\d{3})+$/.test(amount[1]) ? Number(amount[1].replace(/[ ,]/g, "")) : Number(amount[1].replace(",", "."));
-      const named = goals.length > 1 ? goals.filter((g) => words(cut(did?.[1] ?? s, amount)).some((w) => words(g.title).some((t) => alike(w, t) > 0))) : goals;
-      return { commands: (named.length ? named : goals).slice(0, 4).map((g) => ({ kind: "progress", goalId: g.id, title: g.title, unit: g.unit, amount: n, date: when })) };
+      const named = goals.length > 1 ? goals.filter((g) => mentionsTitle(cut(did ?? report, amount), g.title)) : goals;
+      return { commands: (named.length ? named : goals).slice(0, 4).map((g) => ({ kind: "progress", goalId: g.id, title: g.title, unit: g.unit, amount: n, date: logDate })) };
     }
     // "2 pages" is an amount, not the name of a block: don't offer to mark "Revise the page" instead.
     if (did && !timed && !/^(?:h|hrs?|hours?|m|mins?|minutes?|am|pm|at|to|on|in|of|for|and|from|by|with|st|nd|rd|th)$/.test(amount[2])) return say(`None of your goals counts ${amount[2]} yet. “Track a number for a goal” on Today adds one.`);
   }
-  const tracked = (b: ScheduledBlock) => b.tracked;
-  const marked = (name: string, status: MarkStatus) => each(named(name, c.today, tracked), (b) => ({ kind: "mark", date: c.today, key: b.key, title: b.title, status }));
+  // Marks are today-only. Check the date before matching the title, for every word order and
+  // status. Don't let the fuzzy matcher discard an unparsed qualifier ("last Friday", "5/6").
+  const marked = (name: string, status: MarkStatus) => {
+    const title = findDuration(name)?.rest.replace(/^of /, "") ?? name;
+    if (date !== c.today || yesterday || until || findDate(title, c) || /\b(?:last|every|ago)\b|\d[/-]\d/.test(title) || (DAY_PART.test(s) && !DAY_PART.test(undated)))
+      return say("I can only mark a block for today. For a past day, use that day's page.");
+    const requested = words(title);
+    const tracked = (b: ScheduledBlock) => b.tracked && requested.every((w) => words(b.title).some((t) => alike(w, t) > 0));
+    return each(named(title, date, tracked), (b) => ({ kind: "mark", date, key: b.key, title: b.title, status }));
+  };
   const strip = (x: string) => {
     const t = findDuration(x)?.rest.replace(/^of /, "") ?? x; // "30 min of coding"
     return findDate(t, c)?.rest ?? t;
   };
-  if (did && !timed) return marked(strip(did[1]), "done");
-  const isDone = s.match(/^(.+?) (?:is |was )?(done|finished|half done|skipped)$/) ?? null;
-  if (isDone) return marked(strip(isDone[1]), isDone[2] === "half done" ? "half" : isDone[2] === "skipped" ? "skip" : "done");
-  const half = s.match(/^(?:i )?(?:half(?:way)?|partly)(?: did| done| finished)?(?: with| of)? (.+)$/);
-  if (half) return marked(strip(half[1]), "half");
-  const skipped = s.match(/^(?:i(?:'ve| have)? )?(?:skipped|missed|didn't do) (.+)$/);
-  if (skipped) return marked(strip(skipped[1]), "skip");
+  if (finished && (!timed || /^(?:finished|completed|done|did)\b/.test(finished[1]))) return marked(finished[2], "done");
+  const isDone = report.match(/^(.+?) (?:is |was )?(done|finished|completed|half done|skipped)$/);
+  if (isDone) return marked(isDone[1], isDone[2] === "half done" ? "half" : isDone[2] === "skipped" ? "skip" : "done");
+  const half = report.match(/^(?:i )?(?:half(?:way)?|partly)(?: did| done| finished)?(?: with| of)? (.+)$/);
+  if (half) return marked(half[1], "half");
+  const skipped = report.match(/^(?:i(?:'ve| have)? )?(?:skipped|missed|didn't do) (.+)$/);
+  if (skipped) return marked(skipped[1], "skip");
 
   // ---- one block ----
   const every = /\b(?:every (?:week|day|time)|always|from now on)\b/.test(s);

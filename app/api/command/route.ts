@@ -10,18 +10,18 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 /** { text }: what the words would change (no AI). { text, ask: true }: ask the connected AI. Both only
- *  propose. { run: command }: do one of the proposals. */
+ *  propose. { run: command, previewId? }: confirm one proposal (day changes and Undo require its previewId). */
 export async function POST(req: Request) {
-  const b = (await req.json().catch(() => null)) as { text?: unknown; ask?: boolean; run?: unknown } | null;
+  const b = (await req.json().catch(() => null)) as { text?: unknown; ask?: unknown; run?: unknown; previewId?: unknown } | null;
   try {
     if (b?.run) {
-      const r = runCommand(b.run);
+      const r = runCommand(b.run, typeof b.previewId === "string" ? b.previewId : undefined);
       syncSoon(); // the phone's calendar follows
       return Response.json(r);
     }
     if (typeof b?.text !== "string" || !b.text.trim()) return Response.json({ error: "text required" }, { status: 400 });
     if (b.text.length > 500) return Response.json({ error: "That's long for one change. Start a session with the coach instead." }, { status: 400 });
-    if (!b.ask) return Response.json(interpret(b.text));
+    if (b.ask !== true) return Response.json(interpret(b.text));
   } catch (e) {
     if (e instanceof DayChangeError || e instanceof MarkError) return Response.json({ error: e.message }, { status: 409 });
     if ((e as { status?: unknown }).status) return Response.json({ error: (e as Error).message }, { status: 400 });

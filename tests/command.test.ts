@@ -186,6 +186,44 @@ describe("the command bar doesn't misread", () => {
   });
 });
 
+describe("dates and scope on destructive changes", () => {
+  it.each([
+    "clear tomorrow evening", "clear Friday afternoon", "free up this morning", "clear my evening", "empty tonight",
+    "day off friday night", "skip everything tomorrow morning", "no plans this evening", "I'm away tomorrow afternoon",
+    "clear tomorrow after 16:00", "clear Friday from 3pm to 4pm", "clear from Monday to Friday evening",
+    "clear tomorrow today", "clear from 2027-01-03 to 2027-01-02", "clear until Wednesday", "clear for 0 days", "clear now",
+  ])("declines instead of clearing a whole day: %s", (phrase) => {
+    expect(parseCommand(phrase, c)).toMatchObject({ commands: [], problem: expect.any(String) });
+  });
+
+  it.each([
+    "finished coding Friday", "I completed coding tomorrow", "tomorrow coding is done", "coding done Friday",
+    "coding was half done yesterday", "yesterday I finished coding", "coding was completed tomorrow",
+    "I half finished coding next week", "skipped coding 2027-01-01",
+    "I missed coding on Thursday", "I didn't do coding last Wednesday", "coding Friday skipped",
+    "done coding this week", "done coding tomorrow at 9:00", "finished coding neural networks yesterday",
+    "finished coding neural networks 5/6", "finished coding neural networks today and Friday",
+  ])("doesn't discard a qualifier and mark today: %s", (phrase) => {
+    expect(parseCommand(phrase, c)).toMatchObject({ commands: [], problem: expect.any(String) });
+  });
+
+  it("keeps the requested date and units on progress instead of guessing", () => {
+    expect(run("yesterday I read 1 page of my book")).toBe("progress book 1 12-29");
+    expect(run("log 3 km today")).toBe("progress km 3 12-30");
+    for (const text of ["read 20 pages this week", "ran 5 km yesterday and today", "ran 5 km last Wednesday", "ran 5 km 5/6", "read 5 pageviews"]) {
+      expect(parseCommand(text, c), text).toMatchObject({ commands: [], problem: expect.any(String) });
+    }
+  });
+
+  it("keeps explicit today and whole-day ranges", () => {
+    expect(parseCommand("finished coding on Wednesday", c).commands).toMatchObject([{ kind: "mark", date: TODAY, status: "done" }]);
+    expect(run("coding half done today")).toBe("mark code half");
+    expect(run("I didn't do coding today")).toBe("mark code skip");
+    expect(run("clear from Friday to Friday")).toBe("clear 01-01..01-01");
+    expect(run("clear from Monday to Wednesday")).toBe("clear 01-04..01-06");
+  });
+});
+
 describe("dates and times", () => {
   const on = (s: string, today = TODAY) => findDate(s, { today, weekStart: "mon" })?.value;
   it("reads dates forward, never into the past", () => {

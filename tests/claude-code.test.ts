@@ -443,8 +443,12 @@ async function go(first) {
     const r = await askAi("make my week calmer", { stream: cc.claudeCodeStream as never, model: cc.claudeCodeModels()[0] });
     expect(r).toEqual({ choices: [], problem: "The AI's answer couldn't be read. Try other words." }); // it said "Hello.", not JSON
     expect(seen() - before).toBe(1);
-    expect(lastSeen().args).not.toContain("--allowedTools");
-    expect(JSON.parse(lastSeen().first).message.content[0].text).toContain("make my week calmer");
+    const run = lastSeen();
+    expect(run.args).not.toContain("--allowedTools");
+    const text = JSON.parse(run.first).message.content[0].text;
+    expect(text).toContain('Request: "make my week calmer"');
+    expect(text).toContain("Schedule:");
+    expect(run.args.join(" ")).not.toContain("make my week calmer");
   });
 
   it("says plainly when Claude Code isn't signed in", async () => {

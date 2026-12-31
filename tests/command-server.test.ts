@@ -7,9 +7,16 @@ vi.hoisted(() => {
   const [f, os, p] = ["node:fs", "node:os", "node:path"].map((m) => process.getBuiltinModule(m)) as [typeof import("node:fs"), typeof import("node:os"), typeof import("node:path")];
   process.env.LIFEHARNESS_DATA_DIR = f.mkdtempSync(p.join(os.tmpdir(), "lh-command-"));
 });
+vi.mock("@/src/server/google-calendar", () => ({ syncSoon: vi.fn() }));
+vi.mock("@/src/server/llm", () => ({
+  NoModelError: class extends Error {},
+  resolveModel: vi.fn().mockRejectedValue(new Error("No model in this test")),
+}));
 import { POST } from "@/app/api/command/route";
 import type { BlockSpec, Profile } from "@/src/core/types";
-import { askAi, interpret, readJsonReply, runCommand } from "@/src/server/command";
+import { askAi, checkCommand, interpret, readJsonReply, runCommand } from "@/src/server/command";
+import { NoModelError, resolveModel } from "@/src/server/llm";
+import * as outcomes from "@/src/server/outcomes";
 import { scheduleDay } from "@/src/server/schedule";
 import * as store from "@/src/server/store";
 import { undoLast } from "@/src/server/undo";
@@ -54,9 +61,23 @@ describe("typing a change", () => {
     expect(files()).toBe(before);
   });
 
+  it("names the day on marks and never describes tomorrow's changes as today's", () => {
+    const before = files();
+    for (const text of ["finished coding Friday", "finished coding tomorrow", "clear tomorrow evening"]) {
+      expect(interpret(text)).toMatchObject({ choices: [], problem: expect.any(String) });
+    }
+    expect(interpret("clear tomorrow").choices[0]).toMatchObject({ label: "Clear tomorrow", details: expect.arrayContaining(["Coding: let go"]) });
+    expect(interpret("clear tomorrow through Friday").choices[0].details).toContain("tomorrow · Reading: let go");
+    expect(files()).toBe(before);
+    const mark = interpret("finished coding today").choices[0];
+    expect(mark.label).toMatch(/Coding.*today/);
+    expect(runCommand(mark.command).done).toMatch(/Coding.*today/);
+  });
+
   it("does it once confirmed, and undoes each kind", () => {
     const steps: [string, () => void][] = [
       ["move reading to 18:00", () => expect(at(TODAY, "block:read")).toBe(1080)],
+      ["dentist tomorrow at 15:00", () => expect(scheduleDay("2026-12-31").day.blocks.some((b) => b.title === "Dentist")).toBe(true)],
       ["done coding", () => expect(store.getTracking()[TODAY]["block:code"].status).toBe("done")],
       ["I read 20 pages", () => expect(store.getTracking()[TODAY]["goal:pages"].amount).toBe(20)],
       ["essay due friday", () => expect(store.getProfile().deadlines).toMatchObject([{ title: "Essay", date: "2027-01-01" }])],
@@ -64,13 +85,38 @@ describe("typing a change", () => {
       ["pause reading for 3 days", () => expect(at("2027-01-01", "block:read")).toBeUndefined()],
     ];
     for (const [text, check] of steps) {
-      const r = runCommand(interpret(text).choices[0].command);
+      const choice = interpret(text).choices[0];
+      const r = runCommand(choice.command, choice.previewId);
       check();
       expect(undoLast(r.undo!), text).toBeTruthy();
       const p = store.getProfile();
       expect([p.goals, p.deadlines ?? [], p.tasks ?? [], store.getDayChanges()], text).toEqual([profile.goals, [], [], {}]);
       expect(Object.values(store.getTracking()).flatMap((d) => Object.keys(d)), text).toEqual([]);
     }
+  });
+
+  it("checks supplied units and passes the canonical unit through to the write", () => {
+    const c = { today: TODAY, nowMin: 720, days: [], measured: outcomes.measuredGoals() };
+    const log = { kind: "progress", goalId: "pages", amount: 5, date: TODAY };
+    for (const unit of ["chapters", "", null, 4]) expect(checkCommand({ ...log, unit }, c)).toMatch(/unit.*changed/);
+    expect(checkCommand(log, c)).toMatchObject({ unit: "pages" });
+    const write = vi.spyOn(outcomes, "logAmount");
+    try {
+      runCommand({ ...log, unit: " PAGES " });
+      expect(write).toHaveBeenCalledWith("pages", TODAY, 5, "pages");
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it("doesn't relabel a pending amount if the goal's unit changed", () => {
+    const choice = interpret("I read 20 pages").choices[0];
+    const edited = store.getProfile();
+    edited.goals![0].unit = "chapters";
+    store.saveProfile(edited);
+    const before = files();
+    expect(() => runCommand(choice.command)).toThrow(/unit.*changed/);
+    expect(files()).toBe(before);
   });
 
   it("adds to what's already logged that day", () => {
@@ -97,10 +143,60 @@ describe("asking the AI", () => {
     const ai = says(
       'Sure!\n```json\n{"commands":[{"kind":"day","action":{"do":"move","date":"2026-12-30","key":"block:read","start":"19:00"}},{"kind":"task","title":"Stretch"}]}\n```',
     );
-    const r = await askAi("I'd rather read later, and remind me to stretch daily", ai.deps);
+    const r = await askAi("I'd rather read at 19:00, and remind me to stretch daily", ai.deps);
     expect(r.choices.map((c) => c.label)).toEqual(["Move Reading, today 19:00", "Daily task: Stretch"]);
     expect(files()).toBe(before);
-    expect(JSON.stringify(ai.calls[0].messages)).toContain("block:read");
+    const sent = JSON.stringify(ai.calls[0].messages);
+    expect(sent).toContain("block:read");
+    expect(sent).toContain("Finish the statistics book [pages], counted in pages");
+    expect(sent).toContain("2027-01-12"); // day 14 including today
+    expect(sent).not.toContain("2027-01-13");
+  });
+
+  it("rejects invented times, end times and recurrence independently of what the model was told", async () => {
+    const before = files();
+    const move = { do: "move", date: TODAY, key: "block:read", start: "15:35" };
+    const day = (action: object) => ({ kind: "day", action });
+    const cases: [string, object][] = [
+      ["Could reading go a little later in the day?", day({ ...move, every: true })],
+      ["Could reading go a little later in the day?", day(move)],
+      ["Could reading move later every week?", day({ ...move, every: true })],
+      ["Could reading go at 15:35?", day({ ...move, every: true })],
+      ["Could reading go at 15:35, and coding repeat every week?", day({ ...move, every: true })],
+      ["Could reading go at 16:35 every week?", day({ ...move, every: true })],
+      ["Could reading go at 15:35 but not every week?", day({ ...move, every: true })],
+      ["Coding at 15:35, reading sometime later", day(move)],
+      ["Move reading to 3 January", day({ ...move, start: "15:00" })],
+      ["I read daily, remind me to stretch", { kind: "task", title: "Stretch" }],
+      ["I read 5 pages yesterday", { kind: "progress", goalId: "pages", amount: 5, date: TODAY }],
+      ["I read 5 pages", { kind: "progress", goalId: "pages", amount: 5, unit: "chapters", date: TODAY }],
+      ["Could reading go at 15:35?", day({ ...move, end: "20:15" })],
+      ["Could reading go at 15:35 tomorrow?", day(move)],
+      ["Fit in a call sometime today", day({ do: "add", date: TODAY, title: "Call", start: "15:35", end: "16:35" })],
+      ["The essay is due today", { kind: "deadline", title: "Essay", date: TODAY, time: "15:35" }],
+      ["Remind me to stretch", { kind: "task", title: "Stretch" }],
+      ["Skip reading today", day({ do: "drop", date: TODAY, key: "block:read", until: "2027-01-02" })],
+      ["Clear tomorrow evening", day({ do: "clear", date: "2026-12-31" })],
+      ["Finished coding Friday", { kind: "mark", date: TODAY, key: "block:code", status: "done" }],
+    ];
+    for (const [text, command] of cases) {
+      const r = await askAi(text, says(JSON.stringify({ commands: [command] })).deps);
+      expect(r, text).toMatchObject({ choices: [], problem: expect.any(String) });
+    }
+    expect(files()).toBe(before);
+  });
+
+  it("accepts explicit times, durations and weekly changes, still as previews", async () => {
+    const before = files();
+    const move = { do: "move", date: TODAY, key: "block:read", start: "19:00", every: true };
+    const add = { do: "add", date: TODAY, title: "Call", start: "15:35", end: "15:55" };
+    for (const [text, action] of [["Could reading go at 7pm every week?", move], ["Call at 15:35 for 20 minutes", add]] as const) {
+      const ai = says(JSON.stringify({ commands: [{ kind: "day", action }] }));
+      const r = await askAi(text, ai.deps);
+      expect(r.choices, text).toMatchObject([{ command: { kind: "day", action: { do: action.do } }, previewId: expect.any(String) }]);
+      expect(r.choices[0].problem).toBeUndefined();
+    }
+    expect(files()).toBe(before);
   });
 
   it("refuses anything outside the grammar: past days, made-up blocks, other files, nonsense", async () => {
@@ -140,6 +236,51 @@ describe("the endpoint", () => {
     const r = await POST(new Request("http://127.0.0.1/api/command", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) }));
     return [r.status, await r.json()] as const;
   };
+  it("only treats the boolean true as consent to contact a model", async () => {
+    for (const ask of [undefined, false, "false", "true", 1, {}]) {
+      const [status, j] = await post({ text: "make my week calmer", ask });
+      expect(status).toBe(200);
+      expect(j.canAsk).toBe(true);
+    }
+    expect(resolveModel).not.toHaveBeenCalled();
+    vi.mocked(resolveModel).mockRejectedValueOnce(new NoModelError());
+    expect((await post({ text: "make my week calmer", ask: true }))[0]).toBe(503);
+    expect(resolveModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("binds Undo to the displayed change, even when the newer change has the same label", async () => {
+    const first = runCommand(interpret("I read 5 pages").choices[0].command);
+    const { command, previewId } = (await post({ text: "undo" }))[1].choices[0];
+    expect(previewId).toBe(first.undo);
+    const second = runCommand(interpret("I read 5 pages").choices[0].command);
+    const before = files();
+    for (const id of [previewId, undefined, "", null]) {
+      expect((await post({ run: command, previewId: id }))[0]).toBe(409);
+      expect(files()).toBe(before);
+    }
+    const current = interpret("undo").choices[0];
+    expect(current.previewId).toBe(second.undo);
+    expect((await post({ run: current.command, previewId: current.previewId }))[0]).toBe(200);
+    expect(store.getTracking()[TODAY]["goal:pages"].amount).toBe(5);
+  });
+
+  it("rejects a stale day preview before writing anything", async () => {
+    const { command, previewId } = (await post({ text: "clear tomorrow" }))[1].choices[0];
+    expect(previewId).toBeTruthy();
+    const original = files();
+    for (const id of [undefined, null, false, "", {}, "different"]) {
+      expect((await post({ run: command, previewId: id }))[0]).toBe(409);
+      expect(files()).toBe(original);
+    }
+    const change = interpret("skip reading tomorrow").choices[0];
+    runCommand(change.command, change.previewId);
+    const before = files();
+    const [status, body] = await post({ run: command, previewId });
+    expect(status).toBe(409);
+    expect(body.error).toMatch(/schedule changed/i);
+    expect(files()).toBe(before);
+  });
+
   it("answers bad input with a message, never a crash", async () => {
     for (const body of ["{", {}, { text: "" }, { text: 5 }, { text: "x".repeat(600) }]) expect((await post(body))[0], JSON.stringify(body)).toBe(400);
     for (const run of [{}, [], "x", { kind: "day" }, { kind: "day", action: { do: "move", date: TODAY, key: "block:code", start: 5000 } }]) {
