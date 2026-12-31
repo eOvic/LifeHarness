@@ -1,6 +1,6 @@
 // The command bar's grammar: what everyday phrases turn into, without an AI.
 import { describe, expect, it } from "vitest";
-import { findDate, findTime, matchBlocks, parseCommand, type Command, type CommandContext } from "@/src/core/command";
+import { findDate, findTime, hasNumber, matchBlocks, parseCommand, timesIn, type Command, type CommandContext } from "@/src/core/command";
 import { buildWeek } from "@/src/core/scheduler";
 import { addDays, dayOf, fmt } from "@/src/core/time";
 import type { BlockSpec, Profile } from "@/src/core/types";
@@ -111,6 +111,17 @@ describe("the command bar understands", () => {
     ["I skipped the reading", "mark read skip"],
     ["finished quran", "mark new done / mark old done"],
     ["finished quran revision", "mark old done"],
+    ["finished coding this morning", "mark code done"],
+    ["finally finished the reading early", "mark read done"],
+    ["skipped reading this afternoon", "mark read skip"],
+    ["I only did half of the reading", "mark read half"],
+    ["didn't get to the reading today", "mark read skip"],
+    ["I read this evening", "mark read done"],
+    ["read for an hour", "mark read done"],
+    ["halfway through coding", "mark code half"],
+    ["read 12 pgs of my book last night", "progress book 12 12-29"],
+    ["ran 5k", "progress km 5 12-30"],
+    ["ran 5 kilometers", "progress km 5 12-30"],
     // the rest
     ["What should I do right now?", "now"],
     ["undo", "undo"],
@@ -174,6 +185,14 @@ describe("the command bar doesn't misread", () => {
     ["read 20 pages tomorrow", "problem: You can log what you did today or yesterday. For another day, use its number on that day's page."],
     ["read chapter 3 at 20:00", "add Read chapter 3 | 12-30 20:00-21:00"],
     ["ran 5 km at 7:00", "progress km 5 12-30"],
+    ["wrote 5k words", "problem: None of your goals counts k yet. “Track a number for a goal” on Today adds one."],
+    // a plan, a regret and another language aren't something new to add
+    ["read tonight", "-"],
+    ["never got round to coding today", "-"],
+    ["call mum tonight", "deadline Call mum 12-30"],
+    ["déplace la lecture à 19h", "problem: I only read English myself. The AI can read other languages."],
+    ["موعد الطبيب غدا 15:00", "problem: I only read English myself. The AI can read other languages."],
+    ["coffee with Zoë tomorrow at 15:00", "add Coffee with Zoë | 12-31 15:00-16:00"],
     // "by" is a shift, not a length
     ["push coding by 30 min", "move code 12-30 09:30"],
     ["bring coding forward by an hour", "move code 12-30 08:00"],
@@ -183,6 +202,51 @@ describe("the command bar doesn't misread", () => {
   it.each(table)("%s", (phrase, want) => {
     if (want === "ASK") expect(run(phrase)).toMatch(/^problem: I'm not sure which day/);
     else expect(run(phrase)).toBe(want);
+  });
+});
+
+describe("minutes of a block and minutes of a goal", () => {
+  const guitar = { ...blocks[1], id: "guitar", title: "Practise guitar", goalId: "music" };
+  const days = buildWeek({ snapshot: profile, plan: { version: 1, blocks: [...blocks, guitar] } }, "2026-12-28").days.filter((d) => d.date >= TODAY);
+  const goals = [{ id: "music", title: "Play a whole song", unit: "minutes" }];
+  const ask = (s: string) => parseCommand(s, { ...c, days, measured: goals }).commands.map(short).join();
+  it("go on the goal the block serves; about another block, they tick it", () => {
+    expect(ask("I did 30 mins of guitar")).toBe("progress music 30 12-30");
+    expect(ask("practised 30 minutes")).toBe("progress music 30 12-30");
+    expect(ask("I did 30 min of coding")).toBe("mark code done");
+  });
+});
+
+it("a block named after a day is still today's", () => {
+  const plan: BlockSpec = { id: "plan", title: "Plan tomorrow", category: "admin", durationMin: 10, earliest: "21:00" };
+  const days = buildWeek({ snapshot: profile, plan: { version: 1, blocks: [...blocks, plan] } }, "2026-12-28").days.filter((d) => d.date >= TODAY);
+  const ask = (s: string) => parseCommand(s, { ...c, days }).commands.map(short).join();
+  expect(["finished plan tomorrow", "I skipped plan tomorrow", "plan tomorrow is half done", "skip plan tomorrow", "clear tomorrow"].map(ask)).toEqual(["mark plan done", "mark plan skip", "mark plan half", "drop plan 12-30", "clear 12-31"]);
+});
+
+it("offers the AI beside a long sentence taken as a title, not beside a plain appointment", () => {
+  expect(parseCommand("the gym doesn't open until 7pm so do it then", c).guess).toBe(true);
+  expect(parseCommand("dentist tomorrow at 15:00", c).guess).toBeUndefined();
+});
+
+describe("times and numbers in the person's own words", () => {
+  it.each<[string, number[], number[]]>([
+    ["reading at 7pm", [1140], [420]],
+    ["put it at 7, then the gym", [420, 1140], [480]],
+    ["la lecture à 19h, le sport à 18h30", [1140, 1110], [1080]],
+    ["القراءة الساعة ١٩:٠٠", [1140], []],
+    ["um 7 oder 20 Uhr", [420, 1140, 1200], []],
+    ["lunch 1 to 2:30pm", [780, 870], []],
+    ["at noon", [720], [0]],
+    ["a bit later, after 3 chapters and 20 pages", [], [180, 900, 1200]],
+  ])("%s", (text, has, hasNot) => {
+    const got = timesIn(text);
+    for (const t of has) expect(got.has(t), fmt(t)).toBe(true);
+    for (const t of hasNot) expect(got.has(t), fmt(t)).toBe(false);
+  });
+  it("numbers", () => {
+    for (const [s, n] of [["1,200 words", 1200], ["5,5 km", 5.5], ["٢٠ صفحة", 20]] as const) expect(hasNumber(s, n), s).toBe(true);
+    expect(hasNumber("120 pages", 20)).toBe(false);
   });
 });
 

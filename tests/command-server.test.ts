@@ -153,50 +153,65 @@ describe("asking the AI", () => {
     expect(sent).not.toContain("2027-01-13");
   });
 
-  it("rejects invented times, end times and recurrence independently of what the model was told", async () => {
+  const day = (action: object) => ({ kind: "day", action });
+  const move = (start: string, x = {}) => day({ do: "move", date: TODAY, key: "block:read", start, ...x });
+  const log = (amount: number, x = {}) => ({ kind: "progress", goalId: "pages", amount, unit: "pages", date: TODAY, ...x });
+
+  // Whatever the words or the language: the model read them, its fields are valid, and the person confirms.
+  it.each<[string, object, string]>([
+    ["I wrapped up the coding a while ago", { kind: "mark", date: TODAY, key: "block:code", status: "done" }, "Mark Coding ✓ done, today"],
+    ["let's do my book time at 7pm instead", move("19:00"), "Move Reading, today 19:00"],
+    ["the library closes at 6, so read after 19:00 and code at 20:00", move("19:00"), "Move Reading, today 19:00"],
+    ["my in-laws are visiting tomorrow, nothing will get done", day({ do: "clear", date: "2026-12-31" }), "Clear tomorrow"],
+    ["no reading this week, my eyes hurt", day({ do: "drop", date: TODAY, key: "block:read", until: "2027-01-03" }), "Let go of Reading, today to Sun 3 Jan"],
+    ["remind me each morning to take my vitamins", { kind: "task", title: "Take vitamins" }, "Daily task: Take vitamins"],
+    ["déplace la lecture à 19h", move("19:00"), "Move Reading, today 19:00"],
+    ["j'ai lu 20 pages", log(20), "Log 20 pages, today"],
+    ["dentiste demain à 15h", day({ do: "add", date: "2026-12-31", title: "Dentiste", start: "15:00", end: "16:00" }), "Add Dentiste, tomorrow 15:00"],
+    ["أجّل القراءة إلى الساعة ١٩:٠٠", move("19:00"), "Move Reading, today 19:00"],
+    ["قرأت 20 صفحة", log(20), "Log 20 pages, today"],
+  ])("takes a request in any words: %s", async (text, command, label) => {
     const before = files();
-    const move = { do: "move", date: TODAY, key: "block:read", start: "15:35" };
-    const day = (action: object) => ({ kind: "day", action });
-    const cases: [string, object][] = [
-      ["Could reading go a little later in the day?", day({ ...move, every: true })],
-      ["Could reading go a little later in the day?", day(move)],
-      ["Could reading move later every week?", day({ ...move, every: true })],
-      ["Could reading go at 15:35?", day({ ...move, every: true })],
-      ["Could reading go at 15:35, and coding repeat every week?", day({ ...move, every: true })],
-      ["Could reading go at 16:35 every week?", day({ ...move, every: true })],
-      ["Could reading go at 15:35 but not every week?", day({ ...move, every: true })],
-      ["Coding at 15:35, reading sometime later", day(move)],
-      ["Move reading to 3 January", day({ ...move, start: "15:00" })],
-      ["I read daily, remind me to stretch", { kind: "task", title: "Stretch" }],
-      ["I read 5 pages yesterday", { kind: "progress", goalId: "pages", amount: 5, date: TODAY }],
-      ["I read 5 pages", { kind: "progress", goalId: "pages", amount: 5, unit: "chapters", date: TODAY }],
-      ["Could reading go at 15:35?", day({ ...move, end: "20:15" })],
-      ["Could reading go at 15:35 tomorrow?", day(move)],
-      ["Fit in a call sometime today", day({ do: "add", date: TODAY, title: "Call", start: "15:35", end: "16:35" })],
-      ["The essay is due today", { kind: "deadline", title: "Essay", date: TODAY, time: "15:35" }],
-      ["Remind me to stretch", { kind: "task", title: "Stretch" }],
-      ["Skip reading today", day({ do: "drop", date: TODAY, key: "block:read", until: "2027-01-02" })],
-      ["Clear tomorrow evening", day({ do: "clear", date: "2026-12-31" })],
-      ["Finished coding Friday", { kind: "mark", date: TODAY, key: "block:code", status: "done" }],
-    ];
-    for (const [text, command] of cases) {
-      const r = await askAi(text, says(JSON.stringify({ commands: [command] })).deps);
-      expect(r, text).toMatchObject({ choices: [], problem: expect.any(String) });
-    }
+    const r = await askAi(text, says(JSON.stringify({ commands: [command] })).deps);
+    expect(r).toMatchObject({ ai: true, choices: [{ label }] });
+    expect(r.choices[0].problem).toBeUndefined();
+    expect((r.choices[0].check ?? []).join()).not.toMatch(/didn't write|You wrote/);
     expect(files()).toBe(before);
   });
 
-  it("accepts explicit times, durations and weekly changes, still as previews", async () => {
+  it.each<[string, object, RegExp]>([
+    ["Could reading go a little later in the day?", move("15:35"), /didn't write 15:35/],
+    ["Could reading go at 15:35?", move("15:35", { every: true }), /Every week from now on/],
+    ["Could reading go at 15:35?", move("15:35", { end: "20:15" }), /length changes too: 1h → 4h/],
+    ["Could reading go at 15:35 tomorrow?", move("15:35"), /You wrote tomorrow; this is for today/],
+    ["Fit in a call sometime today", day({ do: "add", date: TODAY, title: "Call", start: "15:35", end: "16:35" }), /didn't write 15:35/],
+    ["The essay is due today", { kind: "deadline", title: "Essay", date: TODAY, time: "15:35" }, /didn't write 15:35/],
+    ["Clear tomorrow evening", day({ do: "clear", date: "2026-12-31" }), /whole day, not only a part/],
+    ["Finished coding Friday", { kind: "mark", date: TODAY, key: "block:code", status: "done" }, /You wrote Friday.*for today/],
+    ["I read a bit yesterday", log(5), /didn't write 5\. .*,You wrote Tuesday.*for today/],
+  ])("points out what the request doesn't say: %s", async (text, command, want) => {
     const before = files();
-    const move = { do: "move", date: TODAY, key: "block:read", start: "19:00", every: true };
-    const add = { do: "add", date: TODAY, title: "Call", start: "15:35", end: "15:55" };
-    for (const [text, action] of [["Could reading go at 7pm every week?", move], ["Call at 15:35 for 20 minutes", add]] as const) {
-      const ai = says(JSON.stringify({ commands: [{ kind: "day", action }] }));
-      const r = await askAi(text, ai.deps);
-      expect(r.choices, text).toMatchObject([{ command: { kind: "day", action: { do: action.do } }, previewId: expect.any(String) }]);
-      expect(r.choices[0].problem).toBeUndefined();
-    }
+    const r = await askAi(text, says(JSON.stringify({ commands: [command] })).deps);
+    expect(r.choices[0].check?.join()).toMatch(want);
     expect(files()).toBe(before);
+  });
+
+  it("shows its other suggestions again as the day stands, without asking anyone", async () => {
+    const both = [move("19:00"), day({ do: "move", date: TODAY, key: "block:code", start: "19:30" })];
+    const text = "reading at 19:00 and coding at 19:30";
+    const first = await askAi(text, says(JSON.stringify({ commands: both })).deps);
+    expect(first.choices.map((c) => c.label)).toEqual(["Move Reading, today 19:00", "Move Coding, today 19:30"]);
+    runCommand(first.choices[0].command, first.choices[0].previewId);
+    expect(() => runCommand(first.choices[1].command, first.choices[1].previewId)).toThrow(/changed/); // its preview is old
+    const r = await POST(new Request("http://x/api/command", { method: "POST", body: JSON.stringify({ again: [first.choices[1].command], text }) }));
+    const left = await r.json();
+    expect(resolveModel).not.toHaveBeenCalled();
+    expect(left.choices[0].details.join()).toContain("Reading"); // now in its way
+    expect(runCommand(left.choices[0].command, left.choices[0].previewId).done).toBe("Moved Coding, today 19:30");
+  });
+
+  it("never suggests an undo", async () => {
+    expect((await askAi("oops", says('{"commands":[{"kind":"undo"}]}').deps)).choices).toEqual([]);
   });
 
   it("refuses anything outside the grammar: past days, made-up blocks, other files, nonsense", async () => {

@@ -25,7 +25,8 @@ export async function GET(req: Request) {
 }
 
 /** { log: { goalId, date, amount, unit? } }: that day's number (null or 0 removes it).
- *  { target: { goalId, target, unit } }: what the goal counts (target null stops counting).
+ *  { target: { goalId, target, unit, rename? } }: what the goal counts (target null stops counting).
+ *  Once numbers are logged, another unit needs rename: true (a correction: nothing is converted).
  *  Both answer like GET; a log, for the day it was logged on. */
 export async function POST(req: Request) {
   const b = (await req.json().catch(() => null)) as { log?: Record<string, unknown>; target?: Record<string, unknown> } | null;
@@ -39,9 +40,9 @@ export async function POST(req: Request) {
       return Response.json(getOutcomes(date as string));
     }
     if (b?.target && typeof b.target === "object") {
-      const { goalId, target, unit } = b.target;
+      const { goalId, target, unit, rename } = b.target;
       if (target === undefined) throw new MarkError("target required");
-      setTarget(goalId as string, target === null ? null : { target: target as number, unit: unit as string });
+      setTarget(goalId as string, target === null ? null : { target: target as number, unit: unit as string, rename: rename === true });
       return Response.json(getOutcomes());
     }
     throw new MarkError("log or target required");

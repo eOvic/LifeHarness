@@ -85,8 +85,9 @@ export function logAmount(goalId: string, date: string, amount: number | null, e
   return before;
 }
 
-/** What a goal counts ("10 pages"), or null to stop counting. What was logged stays either way. */
-export function setTarget(goalId: string, t: { target: number; unit: string } | null): void {
+/** What a goal counts ("10 pages"), or null to stop counting. What was logged stays either way. `rename`:
+ *  the person says the unit was only written wrong; logged numbers keep their value under the new word. */
+export function setTarget(goalId: string, t: { target: number; unit: string; rename?: boolean } | null): void {
   const goal = activeGoal(goalId);
   const profile = getProfile();
   if (t === null) {
@@ -107,5 +108,6 @@ export function setTarget(goalId: string, t: { target: number; unit: string } | 
   const keepUnitless = t.unit === "" && !cleanUnit(goal.unit) && loggedGoalIds(tracking).has(goalId);
   if (!unit && !keepUnitless) throw new MarkError("Say what you're counting, like pages, km or hours.");
   if (t.unit.trim().length > UNIT_MAX) throw new MarkError(`Keep what you're counting under ${UNIT_MAX} characters.`);
-  saveProfile(mergeProfile(profile, { goals: [{ ...goal, target: t.target, unit }] }, tracking).profile);
+  const from = t.rename === true && unit ? { ...profile, goals: profile.goals!.map((g) => (g.id === goal.id ? { ...g, unit } : g)) } : profile;
+  saveProfile(mergeProfile(from, { goals: [{ ...goal, target: t.target, unit }] }, tracking).profile);
 }

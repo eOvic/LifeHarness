@@ -5,7 +5,7 @@
 import { Minus, Pencil, Plus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getJson, postJson } from "@/lib/api";
-import { AMOUNT_MAX, num, parseAmount, shortDate, UNIT_MAX, type GoalProgress } from "@/src/core/outcomes";
+import { AMOUNT_MAX, num, parseAmount, shortDate, UNIT_MAX, type GoalProgress, sameUnit } from "@/src/core/outcomes";
 import type { Outcomes } from "@/src/server/outcomes";
 import { refreshSidebar } from "./Shell";
 import { Button, cx, IconButton, Label } from "./ui";
@@ -224,8 +224,9 @@ function TargetForm({ goal, choices, onSave, onClose }: { goal?: Outcomes["goals
   const [err, setErr] = useState("");
   const picked = goal ?? choices.find((c) => c.id === id) ?? choices[0];
   if (!picked) return null;
-  const word = (picked.unitLocked ? picked.unit : unit ?? picked.unit) ?? "";
-  const hasUnit = picked.unitLocked || !!word.trim();
+  const word = unit ?? picked.unit ?? "";
+  const hasUnit = !!word.trim() || (picked.unitLocked && !picked.unit);
+  const renames = picked.unitLocked && !!word.trim() && !sameUnit(word, picked.unit);
   const n = parseAmount(target);
   const weekly = picked.horizon === "week";
 
@@ -249,7 +250,9 @@ function TargetForm({ goal, choices, onSave, onClose }: { goal?: Outcomes["goals
       className="space-y-2"
       onSubmit={(e) => {
         e.preventDefault();
-        if (n && hasUnit) send({ target: n, unit: word });
+        if (!n || !hasUnit) return;
+        if (renames && !confirm(`Rename “${picked.unit || "no unit"}” to “${word.trim()}”? Nothing is converted: a logged 30 stays 30, now read as 30 ${word.trim()}.`)) return;
+        send({ target: n, unit: word, ...(renames ? { rename: true } : {}) });
       }}
     >
       {!goal && (
@@ -280,12 +283,12 @@ function TargetForm({ goal, choices, onSave, onClose }: { goal?: Outcomes["goals
         </label>
         <label className="block">
           <span className="text-[12.5px] text-muted">Of what</span>
-          <input value={word} readOnly={picked.unitLocked} onChange={(e) => setUnit(e.target.value)} maxLength={UNIT_MAX} autoComplete="off" placeholder={picked.unitLocked ? "No unit" : "pages"} className={cx(field, "mt-0.5 block w-full")} data-lh="outcome-unit" />
+          <input value={word} onChange={(e) => setUnit(e.target.value)} maxLength={UNIT_MAX} autoComplete="off" placeholder="pages" className={cx(field, "mt-0.5 block w-full")} data-lh="outcome-unit" />
         </label>
       </div>
       <p className="text-[12.5px] leading-snug text-muted">
         {weekly ? "Counts one week at a time." : goal ? "What you've logged so far still counts." : "Counts what you log from today on."}
-        {picked.unitLocked && " The unit is locked to protect logged numbers. Use a new goal to count something else."}
+        {picked.unitLocked && " Another word renames what you logged, it doesn't convert it. To count something else, use a new goal."}
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
         <Button type="submit" size="sm" variant="primary" disabled={busy || !n || !hasUnit} data-lh="outcome-save">

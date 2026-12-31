@@ -20,6 +20,8 @@ export interface PlannedChange {
   notes: string[];
   /** The new plan version, for a change to every week. */
   plan?: Plan;
+  /** The minute "Rescue my day" planned from. */
+  asOf?: number;
   /** Changes outside the displayed day(s), e.g. a refitted appointment day or a move's origin. */
   also?: Record<string, DayChange | null>;
 }
@@ -54,13 +56,15 @@ const minute = (n: unknown): number => {
   return Math.round(n);
 };
 
-/** What an action would do. Throws DayChangeError, with words for the person, when it can't be done. */
-export function planChange(a: DayAction): PlannedChange {
-  const { today } = clock();
+/** What an action would do. Throws DayChangeError, with words for the person, when it can't be done.
+ *  `asOf`: plan a rescue from this minute of today, not from now (see applyChange). */
+export function planChange(a: DayAction, asOf?: number): PlannedChange {
+  const { today, nowMin } = clock();
   switch (a.do) {
     case "rescue": {
       if (!["low", "normal", "high"].includes(a.energy)) throw new DayChangeError("energy must be low, normal or high");
-      return { label: "Rescued today", days: [rescueDay(input(today), a.energy)], notes: [] };
+      const from = asOf ?? nowMin;
+      return { label: "Rescued today", days: [rescueDay({ ...input(today), from }, a.energy)], notes: [], asOf: from };
     }
     case "size": {
       if (!["min", "normal", "stretch"].includes(a.size)) throw new DayChangeError("size must be min, normal or stretch");
@@ -277,12 +281,19 @@ export function previewId(p: PlannedChange): string {
   // New appointment ids are random on each dry run. Existing ids and all visible fields still count.
   const fresh = new Set(days.flatMap((d) => d.effects.filter((e) => e.kind === "added" && e.key.startsWith(ONCE_PREFIX)).map((e) => e.key)));
   const body = JSON.stringify([p.label, days, p.notes, also], (k, v) => (k === "key" && fresh.has(v) ? ONCE_PREFIX : v));
-  return createHash("sha256").update(body).digest("hex");
+  return `${createHash("sha256").update(body).digest("hex")}${p.asOf == null ? "" : `@${p.asOf}`}`;
 }
+
+/** How long a rescue may be looked at before it's planned again. */
+const RESCUE_KEEPS = 15;
 
 /** Do it, and remember what was there. */
 export function applyChange(a: DayAction, expected?: string): PlannedChange & { undo: UndoEntry } {
-  const p = planChange(a);
+  // A rescue starts from the present minute, so reading it for a while would make it "changed". Planned
+  // from the minute it was shown at, it differs only if something else did.
+  const seen = Number(expected?.split("@")[1] ?? NaN);
+  const waited = clock().nowMin - seen;
+  const p = planChange(a, a.do === "rescue" && waited >= 0 && waited <= RESCUE_KEEPS ? seen : undefined);
   if (expected && previewId(p) !== expected) throw new DayChangeError("The schedule changed. Check the updated preview before applying it.");
   const all = getDayChanges();
   const before: Record<string, DayChange | null> = {};

@@ -41,7 +41,7 @@ The system runs the scheduler on their real week and returns:
 - **Placement:** use `window` (peak, morning, midday, afternoon, evening, any), or `earliest`/`latest` for hard bounds. To anchor, use `after`/`before` with a ref: `wake`, `bed`, `fajr`, `dhuhr`, `asr`, `maghrib`, `isha`, `block:<id>`, or `fixed:<id>`. `fill: true` spans the whole gap between `after` and `before`, e.g. Quran memorisation between Maghrib and Isha.
 - **`priority`** runs from 1 (protect) to 3 (nice to have). **`energy`** is high, medium or low.
 - **`minMin`: the small version that still counts.** Set it on every core block, from what they said a bad day leaves room for ("one page", "20 minutes of code"). "Rescue my day" and "Lighter day" on Today use it, so a bad day shrinks the plan instead of breaking it. If they said "all of them, just shorter", make it about half. Set `stretchMin` only when a longer session would really help.
-- **`at` is theirs, not yours.** Retain a time they pinned to that block on Week. For a new pin, the person must explicitly give the block title and time, e.g. “Reading at 15:30”. A time mentioned for something else, or a request like “later”, is not a pin. Use a window or anchor instead, or let them set it on Week. Never choose one for them.
+- **`at` is theirs, not yours.** Keep the one a block already has, unless they ask for another. Add one only when they gave that exact time for that block ("reading at 7pm"). A time they mentioned for something else, or a request like "later", isn't one: use a window or an anchor. Never choose one for them.
 - **Meals:** add them only when they matter as anchors (e.g. breakfast `after: {ref: "wake"}`) or the person asked for meal structure.
 
 ## The shape of the day (from the classical works)

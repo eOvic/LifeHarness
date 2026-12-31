@@ -3,6 +3,7 @@
 // (tests/command.test.ts). It only ever proposes: the person sees what would change and confirms.
 // What it doesn't recognise returns no command, and the page offers to ask the AI instead.
 import { editable, type DayAction } from "./day-changes";
+import { unitKey } from "./outcomes";
 import { addDays, dayOf, daysBetween, fmt, isDate, weekStartOf } from "./time";
 import { DAYS, type Day, type DaySchedule, type MarkStatus, type ScheduledBlock } from "./types";
 
@@ -31,6 +32,8 @@ export interface Parsed {
   commands: Command[];
   /** Understood, but it can't be done as said ("Nothing called … today"). */
   problem?: string;
+  /** A long sentence taken as the name of something new: offer the AI beside it. */
+  guess?: boolean;
 }
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -193,6 +196,37 @@ export function findDuration(s: string): Found<number> | null {
   return m ? { value: Number(m[1]), rest: cut(s, m) } : null;
 }
 
+/** Digits as typed on an Arabic or Persian keyboard, as 0-9. */
+const digits = (s: string) => s.replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) & 15));
+
+/** Every clock time written in a text, in any language that writes it with digits ("7pm", "19h", "à 7",
+ *  "الساعة 19:00"). Without am or pm, "7" could be either, so both are given. This checks that a time was
+ *  the person's own, so it must not miss one because of the words around it. */
+export function timesIn(text: string): Set<number> {
+  const s = digits(text.toLowerCase());
+  const out = new Set<number>();
+  const add = (h: string, m = "0", half = "") => {
+    const [hour, min] = [Number(h), Number(m)];
+    if (hour > 24 || min > 59) return;
+    if (/^p/.test(half)) out.add((hour % 12) * 60 + 720 + min);
+    else if (/^a/.test(half)) out.add((hour % 12) * 60 + min);
+    else for (const x of hour >= 1 && hour <= 12 ? [hour % 24, (hour + 12) % 24] : [hour]) out.add(x * 60 + min);
+  };
+  for (const m of s.matchAll(/(?<!\d)(\d{1,2})\s?[:h.]\s?(\d{2})(?!\d)\s*([ap]\.?m)?/g)) add(m[1], m[2], m[3]);
+  for (const m of s.matchAll(/(?<![\d:.])(\d{1,2})\s*(?:([ap])\.?m\b|h(?![a-z\d])|uhr|o'clock)/g)) add(m[1], "0", m[2]);
+  for (const m of s.matchAll(/(?:\b(?:at|um|las)|@|à|الساعة)\s*(\d{1,2})(?!\d|[:.,/]\d|\s*(?:[ap]\.?m\b|h))/g)) add(m[1]);
+  if (/\b(?:noon|midday|midi)\b/.test(s)) out.add(720);
+  if (/\b(?:midnight|minuit)\b/.test(s)) out.add(1440).add(0);
+  for (let t = findTime(s), n = 0; t && n < 6; t = findTime(t.rest), n++) for (const x of [t.value.start, t.value.end]) if (x != null) out.add(x);
+  return out;
+}
+
+/** Is this number written in the text, in digits? */
+export const hasNumber = (text: string, n: number) => [...digits(text).replace(/(\d)[ ,](?=\d{3}(?!\d))/g, "$1").matchAll(/\d+(?:[.,]\d+)?/g)].some((m) => Number(m[0].replace(",", ".")) === n);
+
+// The grammar is English. In another language "demain" or "déplace" would end up in a title, on the wrong day.
+const OTHER_LANGUAGE = /(?!\p{Script=Latin})\p{L}|(?:^|\s)(?:à|déplace[rz]?|décale[rz]?|annule[rz]?|ajoute[rz]?|demain|aujourd'hui|hier|j'ai|mañana|hoy|ayer|morgen|heute|gestern)(?=\s|$)/u;
+
 const SKIP_WORDS = new Set("the a an my our some session sessions block blocks today's to for of on in and is it that this please all just up".split(" "));
 const stem = (w: string) => w.replace(/(ings?|ed|es|s|e|ation|izing|ising|ize|ise)$/, "").slice(0, 12);
 const words = (s: string) =>
@@ -210,7 +244,7 @@ const alike = (a: string, b: string) => {
 };
 
 /** Does this part of a request name the thing the proposal is about? */
-export function mentionsTitle(text: string, title: string): boolean {
+function mentionsTitle(text: string, title: string): boolean {
   const names = words(title);
   return words(text).some((w) => names.some((t) => alike(w, t) > 0));
 }
@@ -264,6 +298,15 @@ export function parseCommand(input: string, c: CommandContext): Parsed {
   if (/^(?:undo|take (?:it|that) back|revert)\b/.test(s)) return one({ kind: "undo" });
   if (/^(?:what|where)\b.*\b(?:now|next|do)\b|^(?:now|next|what's up|whats next)$/.test(s)) return one({ kind: "now" });
 
+  // "Plan tomorrow" is today's block, not a date: read around its name.
+  const own = on(c.today)?.blocks.find((b) => b.tracked && s.includes(b.title.toLowerCase()) && findDate(b.title.toLowerCase(), c));
+  if (own) {
+    const around = s.replace(own.title.toLowerCase(), " ").replace(/\b(?:i(?:'ve| have)?|just|already|is|was|the|my|with|of|today|tonight)\b/g, " ").replace(/\s+/g, " ").trim();
+    const status = /^(?:finished|completed|done|did)$/.test(around) ? "done" : /^half(?: done)?$/.test(around) ? "half" : /^(?:skipped|missed|didn't do)$/.test(around) ? "skip" : null;
+    if (status) return one({ kind: "mark", date: c.today, key: own.key, title: own.title, status });
+    if (/^(?:skip|drop|cancel|no)$/.test(around) && editable(own)) return one({ kind: "day", action: { do: "drop", date: c.today, key: own.key } });
+  }
+
   // ---- the whole day ----
   // Only when the sentence says nothing else: "clear tomorrow" is about the day, "clear the garage
   // tomorrow" isn't.
@@ -302,52 +345,60 @@ export function parseCommand(input: string, c: CommandContext): Parsed {
   // ---- what was done ----
   // Yesterday is valid for a number, but never for a block mark. Read it separately from
   // forward-looking dates so that “coding was half done yesterday” gets a useful refusal too.
-  const yesterday = /\byesterday\b/.test(undated);
-  const report = undated.replace(/\byesterday\b/g, "").replace(/\s+/g, " ").trim();
-  const finished = report.match(/^(?:i(?:'ve| have)? )?(?:just |already )?((?:finished|completed|done(?: with)?|did|read|wrote|ran|walked|studied|memori[sz]ed|revised|log(?:ged)?)\s+|\+\s*)(.+)$/);
+  const yesterday = /\b(?:yesterday|last night)\b/.test(undated);
+  const report = undated.replace(/\b(?:yesterday|last night)\b/g, "").replace(/\s+/g, " ").trim();
+  const VERBS = "read|wrote|ran|walked|swam|cycled|studied|practi[sc]ed|trained|solved|memori[sz]ed|revised";
+  const finished = report.match(new RegExp(`^(?:i(?:'ve| have)? )?(?:just |already |finally )*((?:finished|completed|done(?: with)?|did|${VERBS}|log(?:ged)?)\\s+|\\+\\s*)(.+)$`));
   const did = finished?.[2];
   const timed = !!findTime(s);
   // "1,200 words" and "1 200 words" are twelve hundred; "5,5 km" and "5.5 km" are five and a half.
   const amount = (did ?? report).match(/(?<![\d.,])(\d{1,3}(?:[ ,]\d{3})+|\d+(?:[.,]\d{1,2})?)\s*(?:more )?([\p{L}]+)/u);
   if (amount && (did || /^\+?\d/.test(report))) {
-    // Units aren't fuzzy block titles: “miles” mustn't match “millilitres”.
-    const unit = amount[2];
-    const goals = (c.measured ?? []).filter((g) => {
-      const u = g.unit.toLowerCase();
-      return u === unit || u === `${unit}s` || unit === `${u}s`;
-    });
-    if (goals.length) {
+    // Units aren't fuzzy block titles: “miles” mustn't match “millilitres”. "ran 5k" is a distance, "wrote 5k words" isn't.
+    const unit = amount[2] === "k" && /^(?:ran|walked|cycled)\b/.test(finished?.[1] ?? "") ? "km" : unitKey(amount[2]);
+    const goals = (c.measured ?? []).filter((g) => unitKey(g.unit) === unit || unitKey(g.unit.split(" ")[0]) === unit);
+    // "30 min of coding" is about coding: a goal that counts minutes takes it only when it's that goal, or
+    // what the block is for.
+    const about = cut(did ?? report, amount);
+    const its = goals.filter((g) => mentionsTitle(about, g.title));
+    const block = unit === "minute" || unit === "hour" ? matchBlocks(about, (on(date)?.blocks ?? []).filter((b) => b.tracked))[0] : undefined;
+    const serves = goals.filter((g) => g.id === block?.goalId);
+    if (goals.length && (its.length || serves.length || !block)) {
       const logDate = yesterday ? addDays(c.today, -1) : date;
       if (until || (when && yesterday) || findDate(report, c) || /\b(?:last|every|ago)\b|\d[/-]\d/.test(report) || (logDate !== c.today && logDate !== addDays(c.today, -1)))
         return say("You can log what you did today or yesterday. For another day, use its number on that day's page.");
       const n = /^\d{1,3}(?:[ ,]\d{3})+$/.test(amount[1]) ? Number(amount[1].replace(/[ ,]/g, "")) : Number(amount[1].replace(",", "."));
-      const named = goals.length > 1 ? goals.filter((g) => mentionsTitle(cut(did ?? report, amount), g.title)) : goals;
-      return { commands: (named.length ? named : goals).slice(0, 4).map((g) => ({ kind: "progress", goalId: g.id, title: g.title, unit: g.unit, amount: n, date: logDate })) };
+      return { commands: (its.length ? its : serves.length ? serves : goals).slice(0, 4).map((g) => ({ kind: "progress", goalId: g.id, title: g.title, unit: g.unit, amount: n, date: logDate })) };
     }
     // "2 pages" is an amount, not the name of a block: don't offer to mark "Revise the page" instead.
-    if (did && !timed && !/^(?:h|hrs?|hours?|m|mins?|minutes?|am|pm|at|to|on|in|of|for|and|from|by|with|st|nd|rd|th)$/.test(amount[2])) return say(`None of your goals counts ${amount[2]} yet. “Track a number for a goal” on Today adds one.`);
+    if (did && !timed && !block && !/^(?:h|hrs?|hours?|m|mins?|minutes?|am|pm|at|to|on|in|of|for|and|from|by|with|st|nd|rd|th)$/.test(amount[2])) return say(`None of your goals counts ${amount[2]} yet. “Track a number for a goal” on Today adds one.`);
   }
   // Marks are today-only. Check the date before matching the title, for every word order and
   // status. Don't let the fuzzy matcher discard an unparsed qualifier ("last Friday", "5/6").
   const marked = (name: string, status: MarkStatus) => {
-    const title = findDuration(name)?.rest.replace(/^of /, "") ?? name;
-    if (date !== c.today || yesterday || until || findDate(title, c) || /\b(?:last|every|ago)\b|\d[/-]\d/.test(title) || (DAY_PART.test(s) && !DAY_PART.test(undated)))
-      return say("I can only mark a block for today. For a past day, use that day's page.");
-    const requested = words(title);
-    const tracked = (b: ScheduledBlock) => b.tracked && requested.every((w) => words(b.title).some((t) => alike(w, t) > 0));
-    return each(named(title, date, tracked), (b) => ({ kind: "mark", date, key: b.key, title: b.title, status }));
+    const title = (findDuration(name)?.rest.replace(/^of /, "") ?? name).replace(/\s+(?:early|late|for now|at last|finally|already|too|as well|fully|completely)$/, "");
+    if (date !== c.today || yesterday || until || findDate(title, c) || /\b(?:last|every|ago)\b|\d[/-]\d/.test(title))
+      return say("From here I can only mark today's blocks. For another day, open it with the arrows on Today.");
+    return each(named(title, date, (b) => b.tracked), (b) => ({ kind: "mark", date, key: b.key, title: b.title, status }));
   };
   const strip = (x: string) => {
     const t = findDuration(x)?.rest.replace(/^of /, "") ?? x; // "30 min of coding"
     return findDate(t, c)?.rest ?? t;
   };
-  if (finished && (!timed || /^(?:finished|completed|done|did)\b/.test(finished[1]))) return marked(finished[2], "done");
+  // "ran this morning", "read for an hour": the verb is the name.
+  const asName = (verb: string) => ({ ran: "run", wrote: "write", swam: "swim", studied: "study" })[verb] ?? verb;
+  const only = finished && !words(findDuration(finished[2])?.rest ?? finished[2]).length && new RegExp(`^(?:${VERBS})$`).test(finished[1].trim());
+  if (finished && (!timed || /^(?:finished|completed|done|did)\b/.test(finished[1]))) return marked(only ? asName(finished[1].trim()) : finished[2], "done");
   const isDone = report.match(/^(.+?) (?:is |was )?(done|finished|completed|half done|skipped)$/);
   if (isDone) return marked(isDone[1], isDone[2] === "half done" ? "half" : isDone[2] === "skipped" ? "skip" : "done");
-  const half = report.match(/^(?:i )?(?:half(?:way)?|partly)(?: did| done| finished)?(?: with| of)? (.+)$/);
+  const half = report.match(/^(?:i )?(?:only |just )?(?:did |finished )?(?:half(?:way)?|partly)(?: did| done| finished)?(?: with| of| through)? (.+)$/);
   if (half) return marked(half[1], "half");
-  const skipped = report.match(/^(?:i(?:'ve| have)? )?(?:skipped|missed|didn't do) (.+)$/);
+  const skipped = report.match(/^(?:i(?:'ve| have)? )?(?:skipped|missed|didn't(?: do| get to)?) (.+)$/);
   if (skipped) return marked(skipped[1], "skip");
+  // "read tonight" could be a plan as well, so it isn't guessed.
+  const bare = report.match(new RegExp(`^(i )?(?:just |already |finally )*(${VERBS})$`));
+  if (bare && (bare[1] || bare[2] !== "read")) return marked(asName(bare[2]), "done");
+  if (bare || /^(?:i )?(?:never|couldn't|haven't|hadn't)\b/.test(report)) return none;
 
   // ---- one block ----
   const every = /\b(?:every (?:week|day|time)|always|from now on)\b/.test(s);
@@ -444,6 +495,7 @@ export function parseCommand(input: string, c: CommandContext): Parsed {
   };
   const daily = s.match(/^(?:add )?(?:a )?(?:new )?(?:daily task|every day)\s*[:,]?\s*(?:to )?(.+)$/) ?? s.match(/^(.+) every day$/);
   if (daily) return one({ kind: "task", title: title(daily[1]) });
+  if (OTHER_LANGUAGE.test(s)) return say("I only read English myself. The AI can read other languages.");
   const length = findDuration(s);
   // The time is read from the whole sentence's words ("tonight at 8"), the length taken out first ("2h").
   const time = findTime(length?.rest ?? s);
@@ -452,12 +504,13 @@ export function parseCommand(input: string, c: CommandContext): Parsed {
   if (!what || what.length > 100) return none;
   // Part of a date or time left over means it was misread: better to ask than to put it on the wrong day.
   if ((d || time) && /\d[:/]\d|\b\d+(?:st|nd|rd|th)\b|\b(?:in|next|this|last) (?:\w+ )?(?:days?|weeks?|months?|years?)\b|\b\d{1,2}\s*(?:am|pm)\b|\bnext\b/i.test(what)) return say("I'm not sure which day or time that is. Write it like “13 January” or “15:30”.");
+  const guess = what.split(" ").length > 5 || /\b(?:it|so|then|because|instead|until|again|nothing|everything|never)\b|n't\b/i.test(what) ? { guess: true } : {};
   const isDue = /\b(?:deadline|due|submit|hand in|by (?:mon|tue|wed|thu|fri|sat|sun|tomorrow|next|\d))\b/.test(s);
-  if (d && !d.value.until && (isDue || !time)) return one({ kind: "deadline", title: title(what.replace(/\b(?:deadline|due)\b:?/gi, "").trim()), date: d.value.date, ...(time ? { time: fmt(time.value.start) } : {}) });
+  if (d && !d.value.until && (isDue || !time)) return { ...one({ kind: "deadline", title: title(what.replace(/\b(?:deadline|due)\b:?/gi, "").trim()), date: d.value.date, ...(time ? { time: fmt(time.value.start) } : {}) }), ...guess };
   if (time) {
     const { start } = time.value;
     const end = Math.min(1440, time.value.end ?? start + (length?.value ?? 60));
-    return one({ kind: "day", action: { do: "add", date: d?.value.date ?? c.today, title: what, start, end, firm: true, ...(/^add\b/.test(s) ? { tracked: true } : {}) } });
+    return { ...one({ kind: "day", action: { do: "add", date: d?.value.date ?? c.today, title: what, start, end, firm: true, ...(/^add\b/.test(s) ? { tracked: true } : {}) } }), ...guess };
   }
   return none;
 }

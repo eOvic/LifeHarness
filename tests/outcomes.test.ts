@@ -10,7 +10,7 @@ vi.hoisted(() => {
 vi.mock("@/src/server/google-calendar", () => ({ syncSoon: vi.fn() }));
 import { GET, POST } from "@/app/api/outcomes/route";
 import { POST as updateProfile } from "@/app/api/profile/route";
-import { goalProgress, GoalUnitError, paceOf, parseAmount, progressText, type PaceInput } from "@/src/core/outcomes";
+import { goalProgress, GoalUnitError, paceOf, parseAmount, progressText, sameUnit, type PaceInput } from "@/src/core/outcomes";
 import { mergeProfile } from "@/src/core/profile";
 import { addDays } from "@/src/core/time";
 import type { Goal, Plan, Profile, Tracking } from "@/src/core/types";
@@ -214,6 +214,19 @@ describe("measured goals (saved)", () => {
     setTarget("run", { target: 45, unit: " MINUTES " });
     store.saveProfile(mergeProfile(store.getProfile(), { goals: [{ ...change, target: 90, unit: "minutes" }] }).profile);
     expect(getOutcomes().goals[0]).toMatchObject({ total: 30, target: 90, unit: "minutes" });
+  });
+
+  it("takes another spelling of the unit, and a rename the person confirmed", async () => {
+    setTarget("run", { target: 60, unit: "minuts" });
+    logAmount("run", MON, 30);
+    const change = (unit: string, over = {}) => post({ target: { goalId: "run", target: 60, unit, ...over } });
+    expect((await change("minutes")).status).toBe(409);
+    expect((await change("minutes", { rename: "yes" })).status).toBe(409);
+    expect((await change("minutes", { rename: true })).status).toBe(200);
+    for (const unit of ["min", "Minute", "mins"]) expect((await change(unit)).status, unit).toBe(200);
+    expect(getOutcomes().goals[0]).toMatchObject({ total: 30, unit: "mins" });
+    expect(sameUnit("glasses", "glass") && sameUnit("stories", "Story") && sameUnit("pgs", "pages")).toBe(true);
+    expect(sameUnit("hours", "minutes") || sameUnit("page", "pageviews") || sameUnit("", "")).toBe(false);
   });
 
   it("checks old, untagged logs outside the visible week, including a removed id", () => {

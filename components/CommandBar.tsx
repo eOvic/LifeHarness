@@ -45,7 +45,7 @@ export default function CommandBar() {
   return open == null ? null : <Bar initial={open} onClose={close} />;
 }
 
-type Row = { label: string; details?: string[]; problem?: string; icon?: "ask" | "coach"; run: () => void | Promise<void> };
+type Row = { label: string; details?: string[]; check?: string[]; problem?: string; icon?: "ask" | "coach"; run: () => void | Promise<void> };
 
 function Bar({ initial, onClose }: { initial: string; onClose: () => void }) {
   const router = useRouter();
@@ -89,17 +89,30 @@ function Bar({ initial, onClose }: { initial: string; onClose: () => void }) {
   }, [words, read]);
 
   const running = useRef(false); // a second Enter while the first is on its way must not do it twice
+  // The AI's other suggestions, shown again as the day stands now. Asks nobody.
+  const again = async (left: CommandChoice[]) => {
+    const id = ++newest.current;
+    const r = await postJson<CommandReply>("/api/command", { again: left.map((c) => c.command), text: words });
+    if (id !== newest.current) return;
+    setReply({ ...r, for: words });
+    setAt(-1); // none picked: a second, impatient Enter mustn't do the next one
+  };
   const doIt = async (c: CommandChoice) => {
     if (running.current) return;
     running.current = true;
+    const ai = current?.ai ? current.choices : [];
     try {
       const r = await postJson<{ done: string; undo: string | null }>("/api/command", { run: c.command, previewId: c.previewId });
       announce(r.done, r.undo);
-      onClose();
+      const left = ai.filter((x) => x !== c && !x.problem);
+      if (!left.length) return onClose();
+      setErr(null);
+      await again(left).catch(onClose);
+      running.current = false;
     } catch (e) {
       if ((c.previewId || c.command.kind === "progress") && (e as ApiError).status === 409 && input.current?.value.trim() === words) {
         setReply(null);
-        void read(words); // refresh locally; another AI request always needs a new opt-in
+        void (ai.length ? again(ai) : read(words)).catch(() => {}); // another AI request always needs a new opt-in
       }
       setErr({ text: (e as Error).message });
       running.current = false;
@@ -123,7 +136,7 @@ function Bar({ initial, onClose }: { initial: string; onClose: () => void }) {
   const rows: Row[] = !words
     ? EXAMPLES.map((x) => ({ label: x, run: () => setText(x) }))
     : [
-        ...(current?.choices ?? []).map((c): Row => ({ label: c.label, details: c.details, problem: c.problem, run: () => (c.problem ? undefined : doIt(c)) })),
+        ...(current?.choices ?? []).map((c): Row => ({ label: c.label, details: c.details, check: c.check, problem: c.problem, run: () => (c.problem ? undefined : doIt(c)) })),
         ...(page ? [{ label: `Go to ${page[0].charAt(0).toUpperCase()}${page[0].slice(1)}`, run: () => go(page[1]) }] : []),
       ];
   // Enter in the input is for local choices only. These require activating the button itself,
@@ -136,7 +149,7 @@ function Bar({ initial, onClose }: { initial: string; onClose: () => void }) {
           icon: "ask",
           run: () => read(words, true),
         },
-        { label: "Talk it through with the coach", details: ["For new goals or a different routine."], icon: "coach", run: coach },
+        ...(rows.length ? [] : [{ label: "Talk it through with the coach", details: ["For new goals or a different routine."], icon: "coach" as const, run: coach }]),
       ]
     : [];
   const pick = Math.min(at, rows.length - 1);
@@ -187,7 +200,7 @@ function Bar({ initial, onClose }: { initial: string; onClose: () => void }) {
             )}
           </p>
         )}
-        {(current?.choices.length ?? 0) > 1 && <p className="px-3 pb-1 pt-1.5 text-[12.5px] text-muted">Which one?</p>}
+        {(current?.choices.length ?? 0) > 1 && <p className="px-3 pb-1 pt-1.5 text-[12.5px] text-muted">{current?.ai ? "Each one is a separate change. Do the ones you want." : "Which one?"}</p>}
         <ul>
           {!asking &&
             [...rows, ...fallback].map((r, i) => (
@@ -204,6 +217,11 @@ function Bar({ initial, onClose }: { initial: string; onClose: () => void }) {
                   <span className="min-w-0 flex-1">
                     <span className={cx("block text-[15px]", r.problem ? "text-muted" : "text-ink")}>{r.label}</span>
                     {r.problem && <span className="block text-[13.5px] text-warn">{r.problem}</span>}
+                    {r.check?.map((d) => (
+                      <span key={d} className="block text-[13.5px] leading-snug text-warn" data-lh="command-check">
+                        {d}
+                      </span>
+                    ))}
                     {r.details?.map((d) => (
                       <span key={d} className="block text-[13px] leading-snug text-muted">
                         {d}

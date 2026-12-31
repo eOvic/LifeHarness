@@ -3,7 +3,8 @@ import type { Tool } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
 import { coverage, mergeProfile, snapshotOf, type ProfilePatch } from "../core/profile";
 import { buildWeek, validateBlocks } from "../core/scheduler";
-import { fmt, fmtDuration, nowIn, weekStartOf } from "../core/time";
+import { timesIn } from "../core/command";
+import { fmt, fmtDuration, isHM, nowIn, toMin, weekStartOf } from "../core/time";
 import { CATEGORY_KEYS, DAYS, HORIZONS, PRAYERS, type BlockSpec, type Goal, type WeekSchedule } from "../core/types";
 import { PRAYER_METHODS } from "../core/prayer";
 import { lifeChanged } from "./day-changes";
@@ -74,7 +75,7 @@ const blockSchema = obj(
     durationMin: num(),
     days: arr(day, "Exact days, only when the day matters"),
     timesPerWeek: num("1-7; spread automatically (workdays first). Default 7 = daily."),
-    at: str("HH:MM. Retain a pin from the same block in the adopted plan. A new pin needs the person's own explicit ‘Block title at HH:MM’. Otherwise omit it and let the scheduler place the block."),
+    at: str("HH:MM. Only an exact time the person said for this block in this session, or the one it already has in the adopted plan. Otherwise leave it out: the scheduler places the block."),
     minMin: num("Minutes of the small version that still counts, for a bad day (the plan's 'rescue' and 'lighter day' use it). Set it for core blocks, from what they told you."),
     stretchMin: num("Minutes of the long version, for a day with extra room (optional)"),
     window: enm(["peak", "morning", "midday", "afternoon", "evening", "any"]),
@@ -331,30 +332,24 @@ export function summarizeWeek(w: WeekSchedule, goals: Goal[], blocks: BlockSpec[
   return lines.join("\n");
 }
 
-/** A model's summary, its proposed times and other blocks' clock times are not user choices. */
-function chosenPin(rec: ChatRecord, b: BlockSpec): boolean {
-  if (!b.at) return false;
-  const expected = `${b.title} at ${b.at}`.toLowerCase();
-  const namesIt = (s: string) => {
-    const text = s.trim().toLowerCase().replace(/[.!]$/, "");
-    return text === expected || text.replace(/^(?:please )?(?:put |schedule |pin )?/, "") === expected;
-  };
-  return (
-    rec.messages.some((m) => m.role === "user" && typeof m.content === "string" && namesIt(m.content)) ||
-    Object.values(rec.answers).some((a) => !a.skipped && (a.selected?.some(namesIt) || (a.other && namesIt(a.other))))
-  );
-}
-
-/** Recheck saved drafts too: a pin inherited from an older plan can become stale. */
+/** Exact times on blocks that are nobody's choice but the model's. A block may keep the time it has in the
+ *  adopted plan; a new one must be in the person's own words somewhere in this session, in any language and
+ *  phrasing ("reading at 7pm", "la lecture à 19h"). Which block it belongs to is for them to see in the plan. */
 export function pinErrors(rec: ChatRecord, blocks: BlockSpec[]): string[] {
-  const old = new Map(currentPlan()?.blocks.map((b) => [b.id, b]));
-  const errors: string[] = [];
-  for (const b of blocks) {
-    const prior = old.get(b.id);
-    if (!b.at || (prior?.at === b.at && prior.title === b.title) || chosenPin(rec, b)) continue;
-    errors.push(`Remove the unconfirmed time on “${b.title}”. Use a window or anchor, or let them pin it on Week.`);
-  }
-  return errors;
+  const old = new Map(currentPlan()?.blocks.map((b) => [b.id, b.at]));
+  let said: Set<number> | undefined;
+  const isTheirs = (at: string) => {
+    said ??= timesIn(
+      [
+        ...rec.messages.flatMap((m) => (m.role === "user" && typeof m.content === "string" ? [m.content] : [])),
+        ...Object.values(rec.answers).flatMap((a) => (a.skipped ? [] : [...(a.selected ?? []), a.other ?? "", a.thinking ?? ""])),
+      ].join("\n"),
+    );
+    return said.has(toMin(at));
+  };
+  return blocks
+    .filter((b) => isHM(b.at) && old.get(b.id) !== b.at && !isTheirs(b.at))
+    .map((b) => `“${b.title}” has the exact time ${b.at}, which they never said. Use a window or an anchor, or ask them.`);
 }
 
 export function execProposePlan(rec: ChatRecord, toolCallId: string, args: { approach: string; goals: Goal[]; blocks: BlockSpec[] }): ToolOutcome {

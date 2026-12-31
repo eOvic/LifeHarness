@@ -13,7 +13,8 @@ export function adoptProposal(chatId: string): Plan {
   const prop = rec.proposal;
   if (!prop) throw new TurnError("No plan has been proposed in this session", 409);
   if (prop.adoptedVersion) throw new TurnError(`Already adopted as v${prop.adoptedVersion}`, 409);
-  if (pinErrors(rec, prop.blocks).length) throw new TurnError("This draft has a time you haven't confirmed. Ask the coach to revise it before adopting.", 409);
+  // A time kept from the plan, which the person has changed since: adopting would quietly undo that.
+  if (pinErrors(rec, prop.blocks).length) throw new TurnError("Your plan's times changed after this draft was made. Ask the coach to update it, then adopt it.", 409);
   const profile = getProfile();
   // The goal tree becomes part of the life map (upsert by id).
   let merged: Profile;

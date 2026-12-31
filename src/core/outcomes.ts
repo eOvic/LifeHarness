@@ -61,11 +61,16 @@ export function loggedGoalIds(tracking: Tracking): Set<string> {
 
 export class GoalUnitError extends Error {}
 
-/** Goals without a unit never add up: nothing says they count the same thing. */
-export function sameUnit(a?: string, b?: string): boolean {
-  const unit = cleanUnit(a);
-  return !!unit && unit.toLowerCase() === cleanUnit(b)?.toLowerCase();
+const SHORT_UNITS: Record<string, string> = { p: "page", pg: "page", kilometre: "km", kilometer: "km", mi: "mile", min: "minute", h: "hour", hr: "hour" };
+/** One spelling per unit, to compare with: "Pages", "page" and "pgs" are the same; "minutes" and "hours" aren't. */
+export function unitKey(u: unknown): string {
+  const t = (cleanUnit(u) ?? "").toLowerCase().replace(/\.$/, "");
+  const one = /(?:ss|x|ch|sh)es$/.test(t) ? t.slice(0, -2) : /[^aeiou]ies$/.test(t) ? `${t.slice(0, -3)}y` : /[^s]s$/.test(t) ? t.slice(0, -1) : t;
+  return SHORT_UNITS[one] ?? one;
 }
+
+/** Goals without a unit never add up: nothing says they count the same thing. */
+export const sameUnit = (a?: string, b?: string): boolean => !!unitKey(a) && unitKey(a) === unitKey(b);
 
 const NUM = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 });
 export const num = (n: number) => NUM.format(n);

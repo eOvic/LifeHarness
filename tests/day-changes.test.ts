@@ -314,13 +314,18 @@ describe("found by trying to break it", () => {
     expect(ids().find((r) => r.title === "Dentist")?.block).toBeUndefined();
   });
 
-  it("a planner cannot invent a pin from a vague request or an unrelated clock time", () => {
+  it("the coach can't choose an exact time itself, but takes one from the person's words", () => {
     const chat = store.newChat("replan");
     const propose = () => execProposePlan(chat, "pin", { approach: "", goals: [], blocks: [{ ...at4, at: "15:35" }] });
-    chat.messages.push({ role: "user", content: "Could Reading move later? A meeting ends at 15:35.", timestamp: Date.now() });
+    chat.messages.push({ role: "user", content: "Could Reading move later? I have 15 pages left and 35 minutes.", timestamp: Date.now() });
     expect(propose().isError).toBe(true);
     expect(chat.proposal).toBeNull();
-    chat.messages.push({ role: "user", content: "Reading at 15:35", timestamp: Date.now() });
+    for (const content of ["I'd like to read at 3:35pm, please", "la lecture à 15h35", "القراءة الساعة 15:35"]) {
+      const said = store.newChat("replan");
+      said.messages.push({ role: "user", content, timestamp: Date.now() });
+      expect(execProposePlan(said, "pin", { approach: "", goals: [], blocks: [{ ...at4, at: "15:35" }] }).isError, content).toBeFalsy();
+    }
+    chat.answers.q = { other: "15:35 works" };
     expect(propose().isError).toBeFalsy();
     store.saveChat(chat);
     const pinned = adoptProposal(chat.id);
@@ -329,7 +334,8 @@ describe("found by trying to break it", () => {
     const revise = (blocks: BlockSpec[]) => execProposePlan(next, "again", { approach: "", goals: [], blocks });
     expect(revise(pinned.blocks).isError).toBeFalsy();
     store.saveChat(next);
-    expect(revise([{ ...pinned.blocks[0], title: "Different activity" }]).isError).toBe(true);
+    expect(revise([{ ...pinned.blocks[0], title: "Read the atlas" }]).isError).toBeFalsy(); // renamed, still theirs
+    expect(revise([{ ...pinned.blocks[0], at: "16:35" }]).isError).toBe(true);
     applyChange({ do: "move", key: "block:read", date: tue, start: 1080, every: true });
     expect(() => adoptProposal(next.id)).toThrow(/draft/);
   });
@@ -437,6 +443,23 @@ describe("found by trying to break it", () => {
     applyChange({ ...once, start: 1020 });
     expect(() => applyChange(weekly, id)).toThrow(/updated preview/);
     expect(at(day(tue), "read")).toBe("17:00-18:00");
+  });
+
+  it("a rescue can be read for a while; anything else that changes still stops it", () => {
+    vi.setSystemTime(noon(MON, "18:01"));
+    const rescue = { do: "rescue", energy: "normal" } as const;
+    const seen = planChange(rescue);
+    vi.setSystemTime(noon(MON, "18:12"));
+    applyChange(rescue, previewId(seen));
+    expect(day(MON)).toEqual(seen.days[0].day);
+    undoLast();
+    vi.setSystemTime(noon(MON, "18:13"));
+    const old = previewId(planChange(rescue));
+    vi.setSystemTime(noon(MON, "18:40"));
+    expect(() => applyChange(rescue, old)).toThrow(/updated preview/); // too long ago
+    const now = previewId(planChange(rescue));
+    markBlock(MON, "block:read", "done");
+    expect(() => applyChange(rescue, now)).toThrow(/updated preview/);
   });
 
   it("a confirmation never silently applies a different preview", () => {

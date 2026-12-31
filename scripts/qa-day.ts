@@ -148,10 +148,13 @@ try {
   await el(page, "command-answer").waitFor();
   check((await el(page, "command-answer").innerText()).length > 10, "“what should I do now?” answers");
   let requests = 0;
+  let two: object[] | null = null;
   await page.route("**/api/command", (r) => {
     if (r.request().postDataJSON()?.ask !== true) return r.continue();
     requests++;
-    return r.fulfill({ json: { choices: [], problem: "Intercepted locally by QA." } });
+    if (!two) return r.fulfill({ json: { choices: [], problem: "Intercepted locally by QA." } });
+    // What a model would answer, through the server's own checks: two changes, one with a time nobody wrote.
+    return r.continue({ postData: JSON.stringify({ text: r.request().postDataJSON().text, again: two }) });
   });
   await el(page, "command-input").fill("help me find a new job that suits me");
   const ask = el(page, "command-row").filter({ hasText: "Ask the AI" });
@@ -167,6 +170,29 @@ try {
   await page.keyboard.press("Enter");
   await page.getByText("Intercepted locally by QA.").waitFor();
   check(requests === 1, "explicit activation asks once (intercepted before the server)");
+  // Two suggestions: each is its own change, and what wasn't said is pointed out.
+  const later = new Date(Date.parse(`${today}T00:00:00Z`) + 3 * 864e5).toISOString().slice(0, 10);
+  const visit = (title: string, start: string, end: string) => ({ kind: "day", action: { do: "add", date: later, title, start, end } });
+  two = [visit("Plumber", "11:00", "11:30"), visit("Call the bank", "12:00", "12:30")];
+  await el(page, "command-input").fill("get the plumber round at 11:00 and sort out the bank sometime");
+  await ask.waitFor();
+  await ask.click();
+  await page.getByText("Each one is a separate change").waitFor();
+  const warned = await el(page, "command-check").allInnerTexts();
+  check(warned.length === 1 && warned[0].includes("12:00"), "only the time nobody wrote is pointed out", warned);
+  await shot(page, "command-ai");
+  const count = () => Object.values(changes() as Record<string, { added?: { title: string }[] }>).flatMap((c) => c.added ?? []).filter((a) => /Plumber|bank/.test(a.title)).length;
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter"); // an impatient second one must not take the next suggestion
+  await el(page, "command-row").filter({ hasText: "Plumber" }).waitFor({ state: "detached" });
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(400);
+  check(count() === 1 && (await el(page, "command-row").filter({ hasText: "Call the bank" }).count()) === 1, "doing one leaves the other to confirm", count());
+  await el(page, "command-row").filter({ hasText: "Call the bank" }).click();
+  await el(page, "command").waitFor({ state: "detached" });
+  check(count() === 2 && requests === 2, "both done, the AI asked once for them", { count: count(), requests });
+  two = null;
+  await page.keyboard.press("Control+k");
   await page.keyboard.press("Escape");
   check((await el(page, "command").count()) === 0, "Escape closes it");
 
@@ -248,7 +274,13 @@ try {
   const progress = el(page, "outcome-row").first().getByRole("progressbar");
   check((await progress.getAttribute("aria-valuenow")) === "0", "last week's review excludes the 20 pages just logged today");
   await el(page, "outcome-edit").first().click();
-  check(await el(page, "outcome-unit").first().evaluate((e) => (e as HTMLInputElement).readOnly), "the unit is locked even when reviewing a week without logs");
+  let asked = "";
+  page.once("dialog", (d) => ((asked = d.message()), void d.dismiss()));
+  await el(page, "outcome-unit").first().fill("chapters");
+  await el(page, "outcome-save").first().click();
+  await page.waitForTimeout(300);
+  const unit = (read(data, "profile.json").goals as { id: string; unit?: string }[]).find((g) => g.id === goal)?.unit;
+  check(/Nothing is converted/.test(asked) && unit === "pages", "another unit is only a rename, and only when confirmed", { asked, unit });
   let sent = "";
   await page.route("**/api/chats", (r) => (r.request().method() === "POST" ? ((sent = r.request().postData() ?? ""), r.fulfill({ status: 400, json: { error: "Stopped by the check." } })) : r.continue()));
   await page.getByRole("button", { name: "Review with the coach →" }).click();
