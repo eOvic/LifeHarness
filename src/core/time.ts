@@ -80,9 +80,14 @@ export function isTimeZone(tz: unknown): tz is string {
   return ok;
 }
 
-function zonedParts(instant: Date, tz: string) {
+// A review resolves many dates against the same few plan time zones. Reuse the formatter,
+// not its result: daylight-saving offsets still come from the instant being formatted.
+const formatters = new Map<string, Intl.DateTimeFormat>();
+function formatter(zone: string) {
+  const cached = formatters.get(zone);
+  if (cached) return cached;
   const f = new Intl.DateTimeFormat("en-CA", {
-    timeZone: isTimeZone(tz) ? tz : "UTC", // a bad stored zone must not stop the whole app
+    timeZone: zone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -91,6 +96,13 @@ function zonedParts(instant: Date, tz: string) {
     second: "2-digit",
     hourCycle: "h23",
   });
+  if (formatters.size >= 16) formatters.clear();
+  formatters.set(zone, f);
+  return f;
+}
+
+function zonedParts(instant: Date, tz: string) {
+  const f = formatter(isTimeZone(tz) ? tz : "UTC"); // a bad stored zone must not stop the whole app
   const p = Object.fromEntries(f.formatToParts(instant).map((x) => [x.type, x.value]));
   return {
     date: `${p.year}-${p.month}-${p.day}`,

@@ -1,8 +1,8 @@
 // "What we've learned about you": patterns in the marks, and one change to test next. Pure: no clock,
 // no server (tests/review.test.ts).
 //
-// Each block is only compared with itself: some weekdays with the others, some times of day with the
-// others, its short version with the full one. Looking at many comparisons at once always turns up
+// Compare a block with itself by weekday, time or length. The exception: check whether it almost
+// never happens while other blocks do. Looking at many comparisons at once always turns up
 // something by luck, so almost all are thrown away: a wrong "you can't do mornings" costs more than a
 // missed pattern. What is left is said with its counts, never with a cause, and unmarked blocks are
 // left out (unknown isn't failed).
@@ -31,7 +31,7 @@ export interface Finding {
   kind: "time" | "weekday" | "length" | "never";
   /** What the marks show, with its counts. */
   text: string;
-  /** One thing to try for two weeks, where the plan can change it. */
+  /** One thing to try, or a question about protecting time together. */
   try?: string;
   /** Chance of a gap this big if the difference weren't there (one-sided Fisher exact). */
   p: number;
@@ -67,6 +67,7 @@ interface Occurrence {
 interface Group {
   key: string;
   title: string;
+  together: boolean;
   all: Occurrence[];
 }
 
@@ -123,8 +124,9 @@ function collect(days: DaySchedule[], tracking: Tracking): Group[] {
       const b = d.blocks.find((x) => x.key === key);
       const was = b?.changed?.was;
       const min = m.min ?? (b && b.end - b.start);
-      const g = groups.get(key) ?? { key, title: m.title, all: [] };
+      const g: Group = groups.get(key) ?? { key, title: m.title, together: false, all: [] };
       g.title = b?.title ?? m.title;
+      g.together ||= m.category === "relationships" || b?.category === "relationships";
       g.all.push({ date: d.date, weekday: DAY_INDEX[dayOf(d.date)], start: m.start ?? b?.start, min, full: m.fullMin ?? (was ? was.end - was.start : min), ok: m.status !== "skip", half: m.status === "half" });
       groups.set(key, g);
     }
@@ -189,11 +191,24 @@ function smallVersion(g: Group, spec?: BlockSpec): number | null {
   return full && small < full ? small : null;
 }
 
-function experimentFor(g: Group, s: Split, specs?: BlockSpec[]): string | undefined {
+/** Ask about the harder circumstances, not whether time with people is worth keeping. */
+function protectTime(title: string, s?: Split): string {
+  let when = "last time";
+  if (s) {
+    const sideWorse = rate(s.side) < rate(s.rest);
+    if (s.kind === "length") when = sideWorse ? "when you planned less time" : "when you planned more time";
+    else when = sideWorse ? s.label : s.kind === "weekday" ? "on other days" : "at other times";
+  }
+  return `Think back to what got in the way of “${title}” ${when}. What would help you protect that time together?`;
+}
+
+function experimentFor(g: Group, s: Split | undefined, specs?: BlockSpec[]): string | undefined {
   const plan = changeable(g.key, specs);
   if (!plan) return undefined;
-  const sideWorse = rate(s.side) < rate(s.rest);
+  if (g.together || plan.spec?.category === "relationships") return protectTime(g.title, s);
   const small = smallVersion(g, plan.spec);
+  if (!s) return small ? `For two weeks, plan ${g.title} at ${small} min, then decide whether to keep it.` : `For two weeks, leave ${g.title} out, then decide whether you want it back.`;
+  const sideWorse = rate(s.side) < rate(s.rest);
   switch (s.kind) {
     case "time": {
       const at = usualStart(sideWorse ? s.rest : s.side);
@@ -216,7 +231,7 @@ export function findPatterns(days: DaySchedule[], tracking: Tracking, o: Pattern
   const groups = collect(days.filter((d) => d.date >= from && d.date <= o.today), tracking);
   const everything = groups.flatMap((g) => g.all);
 
-  const compared = groups.flatMap((g) =>
+  const compared: { g: Group; s?: Split; p: number; floor: number }[] = groups.flatMap((g) =>
     splits(g).flatMap((s) => {
       const [n, r, all, allDone] = [s.side.length, s.rest.length, s.side.length + s.rest.length, doneOf(s.side) + doneOf(s.rest)];
       // Both directions are looked at, so both count as comparisons.
@@ -226,37 +241,31 @@ export function findPatterns(days: DaySchedule[], tracking: Tracking, o: Pattern
       ];
     }),
   );
-  const bar = threshold(compared.map((c) => c.floor));
-  const found: Finding[] = compared
-    .filter((c) => c.p < bar)
-    .map(({ g, s, p }) => {
-      const experiment = experimentFor(g, s, o.specs);
-      return {
-        key: g.key,
-        title: g.title,
-        kind: s.kind,
-        text: `${g.title} ${s.label}: done ${doneOf(s.side)} of ${s.side.length}; ${s.other} ${doneOf(s.rest)} of ${s.rest.length}${halfNote([...s.side, ...s.rest])}.`,
-        ...(experiment ? { try: experiment } : {}),
-        p,
-      };
-    });
-
-  // A block that (almost) never happens has nothing to compare within itself; the others show it
-  // isn't just a hard stretch.
+  // One more one-sided test per eligible block, against all the others. Count these BEFORE looking
+  // at the rates: any of them could have been the block that (almost) never happened.
+  const totalDone = doneOf(everything);
   for (const g of groups) {
-    const others = everything.filter((x) => !g.all.includes(x));
-    const p = fisherLow(doneOf(g.all), g.all.length, doneOf(everything), everything.length);
-    if (g.all.length < MIN_NEVER || rate(g.all) > 0.1 || rate(others) < OTHERS_FINE || p >= MAX_P) continue;
-    const plan = changeable(g.key, o.specs);
-    const small = plan && smallVersion(g, plan.spec);
-    found.push({
-      key: g.key,
-      title: g.title,
-      kind: "never",
-      text: `${g.title}: done ${doneOf(g.all)} of ${g.all.length}; your other blocks ${doneOf(others)} of ${others.length}${halfNote([...g.all, ...others])}.`,
-      ...(plan ? { try: small ? `For two weeks, plan ${g.title} at ${small} min, then decide whether to keep it.` : `For two weeks, leave ${g.title} out, then decide whether you want it back.` } : {}),
-      p,
-    });
+    const n = g.all.length;
+    if (n < MIN_NEVER || n === everything.length) continue;
+    compared.push({ g, p: fisherLow(doneOf(g.all), n, totalDone, everything.length), floor: fisherFloor(n, totalDone, everything.length) });
+  }
+
+  const bar = threshold(compared.map((c) => c.floor));
+  const found: Finding[] = [];
+  for (const { g, s, p } of compared) {
+    if (p >= bar) continue;
+    let text: string;
+    if (s) {
+      text = `${g.title} ${s.label}: done ${doneOf(s.side)} of ${s.side.length}; ${s.other} ${doneOf(s.rest)} of ${s.rest.length}${halfNote([...s.side, ...s.rest])}.`;
+    } else {
+      const done = doneOf(g.all);
+      const others = everything.length - g.all.length;
+      const otherDone = totalDone - done;
+      if (done / g.all.length > 0.1 || otherDone / others < OTHERS_FINE) continue;
+      text = `${g.title}: done ${done} of ${g.all.length}; your other blocks ${otherDone} of ${others}${halfNote(everything)}.`;
+    }
+    const experiment = experimentFor(g, s, o.specs);
+    found.push({ key: g.key, title: g.title, kind: s?.kind ?? "never", text, ...(experiment ? { try: experiment } : {}), p });
   }
 
   found.sort((a, b) => a.p - b.p || a.key.localeCompare(b.key));
@@ -266,7 +275,7 @@ export function findPatterns(days: DaySchedule[], tracking: Tracking, o: Pattern
 
 /** Nothing found: say whether that's an answer, or how much more is needed for one. */
 function noteFor(groups: Group[], marks: number, compared: boolean): string {
-  if (compared) return `Nothing stands out in your last ${marks} marks: no block clearly does better or worse on some days, at some times or at a shorter length.`;
+  if (compared) return `Nothing stands out in your last ${marks} marks.`;
   // Marked every week, a block has enough of one weekday after MIN_SIDE weeks.
   const most = (g: Group) => Math.max(...WEEKDAYS.map((_, i) => g.all.filter((x) => x.weekday === i).length));
   const closest = groups.filter((g) => new Set(g.all.map((x) => x.weekday)).size > 1).sort((a, b) => most(b) - most(a) || b.all.length - a.all.length)[0];
@@ -278,7 +287,11 @@ function noteFor(groups: Group[], marks: number, compared: boolean): string {
 /** For the coach's context. */
 export function patternsText(i: Insights): string {
   if (!i.findings.length) return `None. ${i.note ?? ""}`.trim();
-  return i.findings.map((f) => `- ${f.text}${f.try ? ` Experiment: ${f.try}` : ""}`).join("\n");
+  return i.findings.map((f) => {
+    if (!f.try) return `- ${f.text}`;
+    const label = f.try.endsWith("?") ? "Question" : "Experiment";
+    return `- ${f.text} ${label}: ${f.try}`;
+  }).join("\n");
 }
 
 // ---- one change to test next week -------------------------------------------------------------------
@@ -293,7 +306,7 @@ export interface NextChange {
 const countOf = (b: BlockStat) => `done ${b.done} of ${b.done + b.half + b.skip}${b.half ? `, ${b.half} half` : ""}`;
 
 /** One change, never a list: the strongest pattern's experiment; else marking, when too little is
- *  marked to pick anything; else the weakest block, smaller or right after something that held. */
+ *  marked to pick anything; else help with the weakest block. */
 export function nextChange(r: WeekReport, i: Insights, specs: BlockSpec[]): NextChange | null {
   const pattern = i.findings.find((f) => f.try);
   if (pattern) return { from: "pattern", text: pattern.try!, why: pattern.text };
@@ -308,12 +321,13 @@ export function nextChange(r: WeekReport, i: Insights, specs: BlockSpec[]): Next
   }
   // One miss says nothing (docs/METHODOLOGY.md §9), so a block needs two before it's worth changing.
   const spec = (b: BlockStat) => specs.find((s) => `block:${s.id}` === b.key);
-  // What serves a goal first. Time with people is never offered up for cutting: that's for them to say.
+  // What serves a goal first.
   const serves = (b: BlockStat) => Number(b.core || !!spec(b)?.goalId);
-  const weak = r.blocks.filter((b) => b.score != null && b.score < HELD && b.half + b.skip >= 2 && spec(b) && b.category !== "relationships").sort((a, b) => serves(b) - serves(a));
+  const weak = r.blocks.filter((b) => b.score != null && b.score < HELD && b.half + b.skip >= 2 && spec(b)).sort((a, b) => serves(b) - serves(a));
   const held = r.blocks.filter((b) => b.score === 100 && b.done >= 2).sort((a, b) => b.done - a.done || Number(b.core) - Number(a.core))[0];
   for (const b of weak) {
     const s = spec(b)!;
+    if (b.category === "relationships" || s.category === "relationships") return { from: "weakest", text: protectTime(b.title), why: `${b.title} was ${countOf(b)}.` };
     const small = minimumOf(s.durationMin, s);
     if (small < s.durationMin) return { from: "weakest", text: `Do ${b.title} at ${small} min instead of ${s.durationMin}.`, why: `${b.title} was ${countOf(b)}.` };
     if (held) return { from: "weakest", text: `Do ${b.title} (${s.durationMin} min) right after ${held.title}.`, why: `${b.title} was ${countOf(b)}; ${held.title} held, ${countOf(held)}.` };

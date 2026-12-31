@@ -94,7 +94,9 @@ The first plan is a hypothesis. Tracking and the weekly review are measurement. 
 
 **One day can differ without the plan changing.** Days rarely go as planned, and a plan that can only be kept or broken gets broken. So a block can be moved, shortened or let go for one day, and "Rescue my day" replans what's left of a day that went wrong: the most important first, everything shorter before anything is let go, and part of the time left free. Letting a block go on purpose is a decision, recorded as such; it isn't a miss. [D]
 
-**Patterns need evidence.** The app compares a block only with itself (by weekday, time of day or length), counts marked blocks only, and stays silent until a difference is very unlikely to be chance. It suggests an experiment, never a cause. [D]
+**Patterns need evidence.** Compare a block with itself by weekday, time of day or length. One exception: check whether it almost never happens while the person's other blocks usually do. Count only marked blocks. Apply the report-wide statistical correction to every eligible comparison, including both directions of a split and every eligible block in the exception, before picking findings. Counts suggest a question, not a cause. When people miss time with family or friends, first ask what got in the way and how to protect it, rather than prescribing less of it. [D]
+
+**Numbers have units and dates.** Keep a goal's unit while it has logged amounts. Review the chosen week with the information available through its last day (today for an unfinished week), not progress logged for later dates. [D]
 
 ## 11. The system owns the logistics
 

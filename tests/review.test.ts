@@ -156,9 +156,13 @@ describe("an honest score", () => {
     // already at its smallest: right after something that held
     const tiny = [{ ...specs[1], durationMin: 10 }, specs[0]];
     expect(nextChange(r, r.insights, tiny)?.text).toBe("Do Reading (10 min) right after Coding.");
-    // never time with people
+    // Time together is protected if either the week or the current plan identifies it.
     const family = [specs[0], { ...specs[1], category: "relationships" as const }];
-    expect(nextChange({ ...r, blocks: r.blocks.map((b) => (b.title === "Reading" ? { ...b, category: "relationships" as const } : b)) }, r.insights, family)?.from).toBe("none");
+    const together = { ...r, blocks: r.blocks.map((b) => (b.title === "Reading" ? { ...b, category: "relationships" as const } : b)) };
+    for (const change of [nextChange(together, r.insights, specs), nextChange(r, r.insights, family)]) {
+      expect(change).toMatchObject({ from: "weakest", why: "Reading was done 0 of 3." });
+      expect(change?.text).toMatch(/what got in the way of “Reading” last time.*protect that time together\?/i);
+    }
     // no longer in the plan: nothing to change there
     expect(nextChange(r, r.insights, [specs[0]])?.from).toBe("none");
   });
@@ -258,6 +262,96 @@ describe("patterns", () => {
     expect(find(weekday).findings[0]).toMatchObject({ kind: "weekday", text: "Reading on Fridays: done 0 of 8; on other days 48 of 48 (half done counts).", try: "For two weeks, do the small version of Reading (30 min) on Fridays, then compare." });
     expect(find(short).findings[0]).toMatchObject({ kind: "length", text: "Reading at 30 min or less: done 28 of 28; when longer 10 of 28.", try: "For two weeks, plan Reading at 30 min every time, then compare." });
     expect(find(never).findings[0]).toMatchObject({ kind: "never", text: "Reading: done 0 of 8; your other blocks 44 of 56.", try: "For two weeks, plan Reading at 30 min, then decide whether to keep it." });
+  });
+
+  it("asks how to protect time together even when a block never happens", () => {
+    const dinner: BlockSpec = { id: "dinner", title: "Family dinner", category: "relationships", durationMin: 60 };
+    const t: Tracking = {};
+    for (let i = 0; i < 7; i++) t[addDays(START, i)] = {
+      "block:dinner": mark(dinner.title, "skip", { category: dinner.category }),
+      "block:code": mark("Coding", "done"),
+      "block:read": mark("Reading", "done"),
+    };
+    const week = weekReport(days56().slice(0, 7), t, today, 0);
+    for (const minMin of [30, 60]) {
+      const plan = [...specs, { ...dinner, minMin }];
+      const i = find(t, { specs: plan });
+      const [f] = i.findings;
+      expect(f).toMatchObject({ kind: "never", text: "Family dinner: done 0 of 7; your other blocks 14 of 14." });
+      expect(f.try).toMatch(/what got in the way of “Family dinner” last time.*protect that time together\?/i);
+      expect(f.try).not.toMatch(/\bmin\b|leave|shorten|drop|cut|whether to keep/i);
+      expect(nextChange(week, i, plan)).toEqual({ from: "pattern", text: f.try, why: f.text });
+      expect(patternsText(i)).toContain(`Question: ${f.try}`);
+    }
+    expect(find(t, { specs: undefined }).findings[0].try).toContain("protect that time"); // marks alone
+    expect(find(t, { specs: [] }).findings[0].try).toBeUndefined(); // no longer planned
+  });
+
+  it.each(["time", "weekday", "length"] as const)("asks about the harder side of a relationship %s pattern, in either direction", (kind) => {
+    const plan: BlockSpec[] = [{ id: "visit", title: "Visit friends", category: "relationships", durationMin: 60 }];
+    const contexts = {
+      time: ["before 06:00", "at other times"],
+      weekday: ["on Fridays", "on other days"],
+      length: ["when you planned less time", "when you planned more time"],
+    };
+    for (const [direction, when] of contexts[kind].entries()) {
+      const t: Tracking = {};
+      for (let i = 0; i < 56; i++) {
+        const date = addDays(START, i);
+        const side = kind === "weekday" ? dayOf(date) === "fri" : i % 2 === 0;
+        const slot = kind === "time" && side ? { start: 315 } : kind === "length" && side ? { min: 30, fullMin: 60 } : {};
+        // The plan alone identifies time together; the marks still have the old category.
+        t[date] = { "block:visit": mark("Visit friends", side === (direction === 0) ? "skip" : "done", slot) };
+      }
+      const [f] = find(t, { specs: plan }).findings;
+      expect(f.kind).toBe(kind);
+      expect(f.try).toContain(`what got in the way of “Visit friends” ${when}.`);
+      expect(f.try).toMatch(/protect that time together\?$/);
+      expect(f.try).not.toMatch(/\bmin\b|leave|shorten|drop|cut|every time/i);
+    }
+  });
+
+  it("counts all eligible blocks before checking which ones never happened", () => {
+    // Twelve blocks, six marks each, 40 of 72 done. Only the first is 0 of 6, but any could have been.
+    const t: Tracking = {};
+    const done = [0, 4, 4, 4, 4, 4, 4, 4, 3, 3, 3, 3];
+    for (let i = 0; i < 6; i++) {
+      t[addDays(START, i)] = Object.fromEntries(done.map((n, b) => [`block:b${b}`, mark(`Block ${b}`, i < n ? "done" : "skip")]));
+    }
+    const p = fisherLow(0, 6, 40, 72);
+    expect(p).toBeGreaterThan(0.05 / 12);
+    expect(p).toBeLessThan(0.01);
+    expect(find(t)).toMatchObject({ findings: [], marks: 72, note: expect.stringMatching(/Nothing stands out/) });
+    // A much stronger signal still clears the report-wide threshold.
+    for (const marks of Object.values(t)) for (let b = 1; b < 12; b++) marks[`block:b${b}`].status = "done";
+    expect(find(t).findings).toMatchObject([{ key: "block:b0", kind: "never", text: "Block 0: done 0 of 6; your other blocks 66 of 66." }]);
+  });
+
+  it("keeps the 1% cap on a small report, even when the other blocks are doing well", () => {
+    const t: Tracking = {};
+    for (let i = 0; i < 14; i++) t[addDays(START, i)] = {
+      "block:code": mark("Coding", i < 9 ? "done" : "skip"),
+      ...(i < 6 ? { "block:read": mark("Reading", "skip") } : {}),
+    };
+    expect(find(t).findings).toEqual([]); // 0/6 vs 9/14, p = .0119
+    t[addDays(START, 9)]["block:code"].status = "done";
+    expect(find(t).findings).toMatchObject([{ key: "block:read", kind: "never" }]); // vs 10/14, p = .0054
+  });
+
+  it("shares the threshold with within-block splits, counting only attainable tests", () => {
+    // Reading alone: 0/5 vs 5/5 (p = 1/252). Twelve other six-mark blocks could each show a gap
+    // when completion is high; at 50% their smallest possible p is too large to count.
+    const history = (done: number) => {
+      const t: Tracking = {};
+      for (let i = 0; i < 10; i++) {
+        const date = addDays(START, i);
+        t[date] = { "block:read": mark("Reading", i < 5 ? "skip" : "done", { start: i < 5 ? 315 : 480 }) };
+        if (i < 6) for (let b = 0; b < 12; b++) t[date][`block:b${b}`] = mark(`Block ${b}`, i < done ? "done" : "skip");
+      }
+      return find(t).findings;
+    };
+    expect(history(5)).toEqual([]);
+    expect(history(3)).toMatchObject([{ key: "block:read", kind: "time" }]);
   });
 
   it("stay silent on noise: at most 3% of 200 random histories give any finding", () => {
