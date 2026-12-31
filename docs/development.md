@@ -82,6 +82,7 @@ The macOS behaviour is also tested on every OS:
 
 The build refuses to ship a broken or leaky package:
 - **The AI engine is shipped whole and checked twice.** `scripts/verify-server.mjs` confirms every module can load from the packaged folder. With `--os`, prebuilt native add-ons for other OSes may be missing: each package keeps its own OS's. A package for another OS is checked file by file, since its modules can only be loaded there.
+- **Everyone can read what is installed.** The build sets its own umask and fails if anything in the app folder or the .deb is readable only by its owner (`scripts/permissions.mjs`): such a package works for whoever built it and for nobody who installs it.
 - **The server folder may contain only runtime files.** A file-system call the bundler can't resolve once pulled the whole project in.
 - **Nothing may identify you.** `scripts/privacy-check.mjs` fails the build if your home path, user name or git email appears anywhere in the package.
 - **The package names a neutral maintainer.** Set `LIFEHARNESS_MAINTAINER="Name <email>"` to publish under your own.

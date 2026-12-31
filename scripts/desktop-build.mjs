@@ -7,10 +7,13 @@
 //   npm run desktop:build -- --mac   off a Mac: the macOS app folders only, to check what they contain.
 //                                    Nothing can be signed off a Mac, so they won't open on one: the
 //                                    .dmg needs a Mac (or .github/workflows/desktop.yml).
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { privateEntries, privateInListing } from "./permissions.mjs";
 import { copyEngine } from "./server-deps.mjs";
+
+process.umask(0o022); // everyone may read what is built here, whatever this shell keeps private (see permissions.mjs)
 
 const root = process.cwd();
 const run = (cmd, env = {}) => execSync(cmd, { stdio: "inherit", env: { ...process.env, ...env } });
@@ -194,6 +197,7 @@ for (const dir of built) {
     ...prebuildsFor(path.join(res, "server", "node_modules"))
       .filter((t) => !t.startsWith(`${targetOs}-`))
       .map((t) => `a native add-on for another OS was shipped (${t})`),
+    ...(process.platform === "win32" ? [] : privateEntries(path.join("dist-desktop", dir)).slice(0, 5).map((p) => `only its owner can read ${p}`)),
     ...(targetOs === "darwin" && !fs.existsSync(path.join(res, "server-title-guard.cjs")) ? ["server-title-guard.cjs is missing (a second Dock icon)"] : []),
   ];
   if (problems.length) {
@@ -203,5 +207,13 @@ for (const dir of built) {
   console.log("✓ package: LICENSE and third-party notices shipped; sharp left out; native add-ons for this OS only");
   // Privacy gate: nothing that identifies the builder may ship (home path, user name, git emails).
   run(`node scripts/privacy-check.mjs ${res}`);
+}
+for (const f of fs.readdirSync("dist-desktop").filter((f) => targetOs === "linux" && !extra && f.endsWith(".deb"))) {
+  const locked = privateInListing(execFileSync("dpkg-deb", ["--contents", path.join("dist-desktop", f)], { encoding: "utf8", maxBuffer: 64e6 }));
+  if (locked.length) {
+    console.error(`✗ ${f}: once installed, only root could read ${locked.length} entries, such as ${locked.slice(0, 3).join(", ")}`);
+    process.exit(1);
+  }
+  console.log(`✓ ${f}: everyone can read what it installs`);
 }
 console.log("\ndone: dist-desktop/");
