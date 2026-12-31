@@ -117,7 +117,9 @@ describe("the focus session (server)", () => {
   it("ends when its block is gone from the day, marking nothing", async () => {
     clock("10:05");
     startFocus(MON, READ);
-    applyChange({ do: "drop", date: MON, key: READ });
+    expect(() => applyChange({ do: "drop", date: MON, key: READ })).toThrow(/Finish focusing/);
+    // Older versions allowed a drop while focusing. A timer saved that way must still be stoppable.
+    store.saveDayChanges({ [MON]: { at: new Date().toISOString(), dropped: [READ] } });
     expect(await post({ action: "stop", status: "done" })).toMatchObject({ status: 200, marked: null });
     expect(getFocus()).toBeNull();
     startFocus(MON, CODE, Date.parse(`${MON}T09:00:00Z`));

@@ -13,12 +13,13 @@ import { addDays, fmt } from "@/src/core/time";
 import type { BlockSpec, DaySchedule, Mark, Plan, Profile } from "@/src/core/types";
 import { REMINDER_DEFAULTS, remindersFor } from "@/src/core/reminders";
 import { runCommand } from "@/src/server/command";
-import { applyChange, planChange, planChanged } from "@/src/server/day-changes";
-import { execUpdateProfile } from "@/src/server/tools";
+import { applyChange, lifeChanged, planChange, planChanged, previewId } from "@/src/server/day-changes";
+import { execProposePlan, execUpdateProfile } from "@/src/server/tools";
+import { logAmount } from "@/src/server/outcomes";
 import { adoptProposal } from "@/src/server/plans";
 import { reviewFor } from "@/src/server/insights";
 import { followProfile, scheduleDay, scheduleWeek } from "@/src/server/schedule";
-import { nowState } from "@/src/server/focus";
+import { nowState, startFocus, stopFocus } from "@/src/server/focus";
 import * as store from "@/src/server/store";
 import { undoLast } from "@/src/server/undo";
 import { markBlock } from "@/src/server/track";
@@ -241,9 +242,16 @@ describe("the plan follows real life", () => {
     const past = scheduleWeek(addDays(MON, -2));
     expect(past.days[2].blocks.map((b) => `${b.key} ${b.start}`)).toEqual(before[MON]);
     expect(past.unplaced).toEqual([]);
-    followProfile();
-    const after = { ...days(addDays(MON, -2)), ...days(addDays(MON, 5)) };
-    expect(after[MON]).toEqual(before[MON]);
+    expect(lifeChanged()).toBe(false); // changing a display preference isn't a change to the plan
+    const after = { ...days(addDays(MON, -2)), ...days(addDays(MON, 5)), ...days(addDays(MON, 12)) };
+    for (const date of Object.keys(before)) expect(after[date], date).toEqual(before[date]);
+    const swim = () => scheduleWeek(addDays(MON, 7)).days.filter((d) => d.blocks.some((b) => b.key === "block:swim")).map((d) => d.day);
+    expect(swim()).toEqual(["tue", "fri"]);
+    store.saveProfile({ ...profile, weekStart: "sat", sleep: { bed: "22:30", wake: "06:00" } });
+    expect(lifeChanged()).toBe(true);
+    expect(swim()).toEqual(["tue", "fri"]);
+    applyChange({ do: "move", date: addDays(MON, 7), key: "block:read", start: 900, every: true });
+    expect(swim()).toEqual(["tue", "fri"]);
     for (const d of scheduleWeek().days) expect(d.blocks.some((b) => b.key === "block:run"), d.date).toBe(["sat", "mon", "wed"].includes(d.day));
   });
 
@@ -306,6 +314,56 @@ describe("found by trying to break it", () => {
     expect(ids().find((r) => r.title === "Dentist")?.block).toBeUndefined();
   });
 
+  it("a planner cannot invent a pin from a vague request or an unrelated clock time", () => {
+    const chat = store.newChat("replan");
+    const propose = () => execProposePlan(chat, "pin", { approach: "", goals: [], blocks: [{ ...at4, at: "15:35" }] });
+    chat.messages.push({ role: "user", content: "Could Reading move later? A meeting ends at 15:35.", timestamp: Date.now() });
+    expect(propose().isError).toBe(true);
+    expect(chat.proposal).toBeNull();
+    chat.messages.push({ role: "user", content: "Reading at 15:35", timestamp: Date.now() });
+    expect(propose().isError).toBeFalsy();
+    store.saveChat(chat);
+    const pinned = adoptProposal(chat.id);
+    expect(pinned.blocks[0].at).toBe("15:35");
+    const next = store.newChat("replan");
+    const revise = (blocks: BlockSpec[]) => execProposePlan(next, "again", { approach: "", goals: [], blocks });
+    expect(revise(pinned.blocks).isError).toBeFalsy();
+    store.saveChat(next);
+    expect(revise([{ ...pinned.blocks[0], title: "Different activity" }]).isError).toBe(true);
+    applyChange({ do: "move", key: "block:read", date: tue, start: 1080, every: true });
+    expect(() => adoptProposal(next.id)).toThrow(/draft/);
+  });
+
+  it("the coach cannot relabel a logged goal, even through a proposal drafted before logging", async () => {
+    const goal = { id: "study", title: "Study", horizon: "month" as const, target: 300, unit: "minutes" };
+    const other = { ...goal, target: 5, unit: "hours" };
+    store.saveProfile({ ...profile, goals: [goal] });
+    const chat = store.newChat("replan");
+    const propose = () => execProposePlan(chat, "unit", { approach: "", goals: [other], blocks: withRead });
+    expect(propose().isError).toBeFalsy();
+    store.saveChat(chat);
+    logAmount(goal.id, MON, 30);
+    await expect(execUpdateProfile({ goals: [other] })).rejects.toThrow(/unit/);
+    expect(propose().isError).toBe(true);
+    expect(() => adoptProposal(chat.id)).toThrow(/unit/);
+    expect(store.getProfile().goals).toEqual([goal]);
+    expect(store.getPlans()).toHaveLength(1);
+  });
+
+  it("a number logged during a city lookup still locks its unit", async () => {
+    const goal = { id: "study", title: "Study", horizon: "month" as const, target: 300, unit: "minutes" };
+    store.saveProfile({ ...profile, goals: [goal] });
+    const lookup = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json([]));
+    try {
+      const update = execUpdateProfile({ location: { city: "Paris" }, goals: [{ ...goal, unit: "hours" }] });
+      logAmount(goal.id, MON, 30);
+      await expect(update).rejects.toThrow(/unit/);
+      expect(store.getProfile().goals).toEqual([goal]);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
   it("a new weekly time, a new plan and a new exam make room on changed days", async () => {
     applyChange({ do: "add", date: thu, title: "Dentist", start: 1080, end: 1140 });
     applyChange({ do: "move", date: tue, key: "block:code", start: 1080 });
@@ -328,6 +386,123 @@ describe("found by trying to break it", () => {
     markBlock(MON, "block:read", "done");
     applyChange({ do: "move", date: thu, key: "block:read", start: 1200, every: true });
     expect(at(day(MON), "read")).toBe("16:00-17:00");
+  });
+
+  it("weekly previews include actual appointments, other displaced work and today's exceptions", () => {
+    applyChange({ do: "add", date: thu, title: "Dentist", start: 1080, end: 1140 });
+    const action = { do: "move", date: thu, key: "block:read", start: 1080, every: true } as const;
+    const before = store.getDayChanges();
+    const p = planChange(action);
+    expect(store.getPlans()).toHaveLength(1);
+    expect(store.getDayChanges()).toEqual(before);
+    const preview = p.days[0];
+    expect(preview.day.blocks.some((b) => b.title === "Dentist")).toBe(true);
+    expect(at(preview.day, "read")).toBe("17:00-18:00");
+    expect(preview.effects.find((e) => e.key === action.key)?.to?.start).toBe(1020);
+    expect(p.notes.join()).toContain("17:00–18:00");
+    vi.setSystemTime(noon(MON, "07:01"));
+    applyChange(action, previewId(p));
+    expect(day(thu)).toEqual(preview.day);
+    undoLast();
+    expect(store.getDayChanges()).toEqual(before);
+    vi.setSystemTime(noon(MON, "14:00"));
+    const earlier = { ...action, date: MON, start: 600 };
+    const keep = planChange(earlier);
+    expect(at(keep.days[0].day, "read")).toBe("16:00-17:00");
+    applyChange(earlier, previewId(keep));
+    expect(day(MON)).toEqual(keep.days[0].day);
+  });
+
+  it("moving a morning pin later cannot pull a different block into the past", () => {
+    store.savePlans([plan({ blocks: [
+      { id: "code", title: "Coding", category: "deep", durationMin: 120, at: "06:00" },
+      { id: "read", title: "Reading", category: "learn", durationMin: 60, earliest: "06:00", latest: "09:00" },
+    ] })]);
+    vi.setSystemTime(noon(MON, "07:30"));
+    expect(at(day(MON), "read")).toBe("08:00-09:00");
+    applyChange({ do: "move", date: tue, key: "block:code", start: 600, every: true });
+    expect(at(day(MON), "code")).toBe("06:00-08:00");
+    expect(at(day(MON), "read")).toBe("08:00-09:00");
+    expect(day(MON).warnings).toEqual([]);
+    expect(at(day(tue), "code")).toBe("10:00-12:00");
+  });
+
+  it("changing another day's override invalidates a weekly confirmation that would replace it", () => {
+    const once = { do: "move", date: tue, key: "block:read", start: 900 } as const;
+    const weekly = { ...once, date: thu, start: 1080, every: true };
+    applyChange(once);
+    const p = planChange(weekly);
+    expect(p.notes.join()).toContain("15:00–16:00");
+    const id = previewId(p);
+    applyChange({ ...once, start: 1020 });
+    expect(() => applyChange(weekly, id)).toThrow(/updated preview/);
+    expect(at(day(tue), "read")).toBe("17:00-18:00");
+  });
+
+  it("a confirmation never silently applies a different preview", () => {
+    const action = { do: "move", date: thu, key: "block:read", start: 1080, every: true } as const;
+    const old = previewId(planChange(action));
+    const visit = { do: "add", date: thu, title: "Dentist", start: 1080, end: 1140 } as const;
+    applyChange(visit, previewId(planChange(visit))); // generated ids don't cause false alarms
+    expect(() => applyChange(action, old)).toThrow(/updated preview/);
+    expect(store.getPlans()).toHaveLength(1);
+    expect(at(day(thu), "read")).toBe("16:00-17:00");
+  });
+
+  it("reset returns two visitors from the same destination exactly once, and Undo puts both back", () => {
+    store.savePlans([plan({ blocks: [specs[0], at4].map((b) => ({ ...b, days: ["mon"] })) })]);
+    for (const [key, start] of [["block:code", 480], ["block:read", 960]] as const) applyChange({ do: "move", date: MON, toDate: tue, key, start });
+    const moved = store.getDayChanges();
+    const reset = applyChange({ do: "reset", date: MON });
+    expect(reset.days.map((d) => d.date)).toEqual([MON, tue]);
+    expect(reset.days[1].effects).toHaveLength(2);
+    for (const id of ["code", "read"]) {
+      expect(at(day(MON), id)).not.toBeNull();
+      expect(at(day(tue), id)).toBeNull();
+    }
+    undoLast(reset.undo.id);
+    expect(store.getDayChanges()).toEqual(moved);
+  });
+
+  it("a second occurrence cannot steal the return link of a dropped visitor", () => {
+    const wed = addDays(MON, 2);
+    store.savePlans([plan({ blocks: [{ ...at4, days: ["mon", "wed"] }] })]);
+    const key = "block:read";
+    const visit = { do: "move", key, date: MON, toDate: tue, start: 900 } as const;
+    applyChange(visit);
+    applyChange({ do: "drop", date: tue, key });
+    expect(() => applyChange({ ...visit, date: wed })).toThrow(/Bring it back/);
+    applyChange({ do: "restore", date: MON, key });
+    expect(at(day(MON), "read")).toBe("16:00-17:00");
+    applyChange({ ...visit, date: wed });
+    expect(at(day(tue), "read")).toBe("15:00-16:00");
+    expect(day(wed).letGo).toMatchObject([{ movedTo: tue }]);
+  });
+
+  it("returning to a dropped occurrence doesn't duplicate it when the visitor goes home", () => {
+    applyChange({ do: "drop", date: tue, key: "block:read" });
+    applyChange({ do: "move", date: MON, toDate: tue, key: "block:read", start: 900 });
+    applyChange({ do: "reset", date: MON });
+    expect(at(day(MON), "read")).toBe("16:00-17:00");
+    expect(at(day(tue), "read")).toBeNull();
+  });
+
+  it("Undo never strands a mark or a focus session on the day a block visited", () => {
+    store.savePlans([plan({ blocks: [{ ...at4, days: ["tue"] }] })]);
+    const key = "block:read";
+    const move = applyChange({ do: "move", date: tue, toDate: MON, key, start: 420 });
+    const during = store.getDayChanges();
+    const f = startFocus(MON, key);
+    expect(() => applyChange({ do: "drop", date: MON, key })).toThrow(/focusing/);
+    expect(() => applyChange({ do: "move", date: MON, key, start: 480 })).toThrow(/focusing/);
+    expect(undoLast(move.undo.id)).toBeNull();
+    expect(stopFocus("done", f.id).marked).toBe("done");
+    expect(undoLast(move.undo.id)).toBeNull();
+    expect(store.getDayChanges()).toEqual(during);
+    markBlock(MON, key, null);
+    expect(undoLast(move.undo.id)).not.toBeNull();
+    expect(at(day(MON), "read")).toBeNull();
+    expect(at(day(tue), "read")).toBe("16:00-17:00");
   });
 
   it("a lighter day doesn't make every week lighter", () => {

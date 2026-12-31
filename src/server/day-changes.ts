@@ -1,14 +1,13 @@
 // Changes to single days (move, let go, add, a lighter day, "Rescue my day"), and moving a block for
 // every week. Each is planned first, saving nothing, so the page can show what it will do; applying it
 // remembers what was there for Undo. The rules are in src/core/day-changes.ts.
-import { randomUUID } from "node:crypto";
-import { addBlock, applyDayChange, clearDay, DayChangeError, diffChange, dropBlock, moveBlock, refitDay, rescueDay, resetDay, restoreBlock, sendAway, sizeDay, type DayAction, type DayInput, type DayPreview } from "../core/day-changes";
-import { snapshotOf } from "../core/profile";
+import { createHash, randomUUID } from "node:crypto";
+import { addBlock, applyDayChange, clearDay, DayChangeError, diffChange, dropBlock, moveBlock, previewDay, refitDay, rescueDay, resetDay, restoreBlock, sendAway, sizeDay, type DayAction, type DayInput, type DayPreview } from "../core/day-changes";
 import { buildWeek, normalizeCategory } from "../core/scheduler";
 import { addDays, dayOf, daysBetween, fmt, fmtDuration, isDate, weekStartOf } from "../core/time";
-import { ONCE_PREFIX, type BlockSpec, type DayBlock, type DayChange, type Plan, type ScheduledBlock } from "../core/types";
+import { ONCE_PREFIX, type BlockSpec, type DayBlock, type DayChange, type Plan } from "../core/types";
 import { getFocus } from "./focus";
-import { clock, followProfile, scheduleDay } from "./schedule";
+import { clock, continuingSnapshot, dayBuilder, followProfile, scheduleDay } from "./schedule";
 import { currentPlan, getDayChanges, getPlans, getProfile, getTracking, saveDayChanges, savePlans } from "./store";
 import { clearUndo, remember, type UndoEntry } from "./undo";
 
@@ -21,7 +20,7 @@ export interface PlannedChange {
   notes: string[];
   /** The new plan version, for a change to every week. */
   plan?: Plan;
-  /** Other days this touches without showing anything new on them (where a moved block came from). */
+  /** Changes outside the displayed day(s), e.g. a refitted appointment day or a move's origin. */
   also?: Record<string, DayChange | null>;
 }
 
@@ -76,14 +75,16 @@ export function planChange(a: DayAction): PlannedChange {
       const i = input(a.date);
       if (!i.day.letGo?.length && !i.day.blocks.some((b) => b.changed?.was)) throw new DayChangeError("That day already follows the plan.");
       // What went to another day comes back from there, unless it's marked or over there.
-      const others: DayPreview[] = [];
+      const others = new Map<string, DayPreview>();
       const gone: string[] = [];
       for (const [key, to] of Object.entries(i.change?.away ?? {})) {
-        const p = fetchBack(key, a.date, to);
-        if (p) others.push(p);
+        // Two blocks can be visiting the same day. Stage both removals on that one day, not two
+        // independent copies whose last write would bring the first block back.
+        const p = fetchBack(key, a.date, to, others.get(to));
+        if (p) others.set(to, p);
         else gone.push(key);
       }
-      return { label: `Back to the plan: ${nice(a.date, today)}`, days: [resetDay(i, gone), ...others], notes: i.day.blocks.some((b) => b.changed?.once) ? ["What you added to this day stays."] : [] };
+      return { label: `Back to the plan: ${nice(a.date, today)}`, days: [resetDay(i, gone), ...others.values()], notes: i.day.blocks.some((b) => b.changed?.once) ? ["What you added to this day stays."] : [] };
     }
     case "drop": {
       const days: DayPreview[] = [];
@@ -115,6 +116,7 @@ export function planChange(a: DayAction): PlannedChange {
     case "move": {
       const start = minute(a.start);
       const end = a.end == null ? undefined : minute(a.end);
+      if (a.every && a.toDate && a.toDate !== a.date) throw new DayChangeError("A move to another day is for one occurrence only.");
       if (a.every) return everyWeek(a.date, a.key, start, end);
       const from = input(a.date);
       const to = a.toDate && a.toDate !== a.date ? a.toDate : null;
@@ -129,11 +131,25 @@ export function planChange(a: DayAction): PlannedChange {
       if (b?.source === "fixed") throw new DayChangeError(`${b.title} is a fixed commitment: move it within its day, or tell the coach it changed.`);
       const left = sendAway(from, a.key, to); // also checks that it can be moved
       const { start: s, end: e, title, category, goalId, core, tracked, note, ifThen } = b!;
-      const home = from.change?.added?.find((x) => x.key === a.key)?.from ?? a.date;
-      const there = addBlock(input(to), { key: a.key, title, category, goalId, core, tracked, note, ifThen, start, end: end ?? start + e - s }, false);
-      if (there.change?.added && to !== home) there.change.added = there.change.added.map((x) => (x.key === a.key ? { ...x, from: home } : x));
+      const all = getDayChanges();
+      // If it took the slot of a dropped occurrence with the same key, only the origin has the link.
+      const home = from.change?.added?.find((x) => x.key === a.key)?.from ?? Object.keys(all).find((d) => all[d].away?.[a.key] === a.date) ?? a.date;
+      if (home !== a.date && left.change?.away?.[a.key]) {
+        left.change = dropBlock(from, a.key).change;
+        left.day = applyDayChange(from.base, left.change);
+      }
+      const dest = input(to);
+      if (dest.change?.away?.[a.key] && to !== home) throw new DayChangeError(`That day's ${title} is already moved elsewhere. Bring it back first.`);
+      // A dropped visitor still owns its return link. This also covers a visitor that replaced
+      // a dropped local occurrence, where the only surviving link is on the original day.
+      if (Object.entries(all).some(([d, c]) => d !== home && c.away?.[a.key] === to) || dest.change?.added?.some((x) => x.key === a.key && x.from && x.from !== home)) {
+        throw new DayChangeError(`Another day's ${title} was moved there. Bring it back first.`);
+      }
+      if ((end ?? start + e - s) <= dest.from) throw new DayChangeError("That time has already passed.");
+      const there = addBlock(dest, { key: a.key, title, category, goalId, core, tracked, note, ifThen, start, end: end ?? start + e - s }, false);
+      if (there.change?.added && to !== home && !a.key.startsWith(ONCE_PREFIX)) there.change.added = there.change.added.map((x) => (x.key === a.key ? { ...x, from: home } : x));
       // Moved on from a day it only visited: the day it belongs to must know where it is now.
-      const origin = home !== a.date && home !== to ? getDayChanges()[home] : undefined;
+      const origin = home !== a.date && home !== to && home >= today ? all[home] : undefined;
       const also = origin?.away?.[a.key] ? { [home]: { ...origin, away: { ...origin.away, [a.key]: to } } } : undefined;
       return { label: `Moved ${title} to ${nice(to, today)} ${fmt(start)}`, days: [left, there], notes: [], ...(also ? { also } : {}) };
     }
@@ -144,15 +160,16 @@ export function planChange(a: DayAction): PlannedChange {
 
 /** Take a block that was moved from `home` off the day it went to. Null: it must stay there (marked,
  *  being focused on, or that day is over). */
-function fetchBack(key: string, home: string, to: string): DayPreview | null {
+function fetchBack(key: string, home: string, to: string, staged?: DayPreview): DayPreview | null {
   if (to < clock().today) return null;
   const i = input(to);
   if (i.marks?.[key] || i.keep?.includes(key)) return null;
-  const change = i.change && { ...i.change, added: i.change.added?.filter((a) => !(a.key === key && a.from === home)), dropped: i.change.dropped?.filter((k) => k !== key || i.base.blocks.some((b) => b.key === k)) };
-  const clean = diffChange(i.base, applyDayChange(i.base, change).blocks, i.at, change);
-  const day = applyDayChange(i.base, clean);
-  const was = i.day.blocks.find((b) => b.key === key);
-  return { date: to, change: clean, day, effects: was ? [{ key, title: was.title, core: was.core, kind: "letgo", from: { start: was.start, end: was.end } }] : [], warnings: [] };
+  const before = staged ? staged.change : i.change;
+  // Don't remove a different occurrence if an older file contains conflicting origins.
+  if (before?.added?.some((a) => a.key === key && a.from && a.from !== home)) return previewDay(i.day, staged?.day ?? i.day, before ?? null);
+  const remaining = (staged?.day ?? i.day).blocks.filter((b) => b.key !== key);
+  const change = diffChange(i.base, remaining, i.at, { ...before, at: i.at, added: before?.added?.filter((a) => !(a.key === key && a.from === home)) });
+  return previewDay(i.day, applyDayChange(i.base, change), change);
 }
 
 /** Put a plan block at this time every week: a new plan version, from today on. */
@@ -164,6 +181,7 @@ function everyWeek(date: string, key: string, start: number, end?: number): Plan
   if (!plan || !spec) throw new DayChangeError("Only blocks from your plan can change every week.");
   const i = input(date);
   const now = i.day.blocks.find((b) => b.key === key);
+  if (!now) throw new DayChangeError("That block isn't on this day.");
   const { window: _w, earliest: _e, latest: _l, after: _a, before: _b, fill: _f, ...rest } = spec;
   // The plan's own length, unless this very change gives it another: one lighter day mustn't make every
   // week lighter.
@@ -171,7 +189,7 @@ function everyWeek(date: string, key: string, start: number, end?: number): Plan
   const durationMin = Math.max(5, end != null && end - start !== shown ? end - start : planned);
   const pinned: BlockSpec = { ...rest, durationMin, at: fmt(start) };
   const blocks = plan.blocks.map((b) => (b === spec ? pinned : b));
-  const snapshot = snapshotOf(profile);
+  const snapshot = continuingSnapshot(profile, plan);
   const { updates: _u, chatId: _c, ...kept } = plan;
   const at = new Date().toISOString();
   const next: Plan = { ...kept, version: (getPlans().at(-1)?.version ?? 0) + 1, createdAt: at, adoptedAt: at, blocks, snapshot };
@@ -184,19 +202,88 @@ function everyWeek(date: string, key: string, start: number, end?: number): Plan
     const wall = day.blocks.find((b) => b.key !== key && b.source !== "sleep" && !b.overlay && b.start < start + durationMin && start < b.end);
     throw new DayChangeError(`${spec.title} can't be at ${fmt(start)} on ${dayOf(date)}${wall ? `: ${wall.title} is there (${fmt(wall.start)}–${fmt(wall.end)})` : ""}.`);
   }
+  // Project onto the *actual* dates before confirmation. Do not write a temporary plan to disk:
+  // the preview and the eventual commit must use exactly the same protected blocks and refits.
+  const all = getDayChanges();
+  const versions = getPlans();
+  const proposed = dayBuilder(profile, [...versions, next]);
+  const original = dayBuilder(profile, versions);
+  const { nowMin } = clock(profile);
+  const focus = getFocus();
+  const marks = getTracking();
+  const also: NonNullable<PlannedChange["also"]> = {};
   const notes = [`${spec.title}: ${fmt(start)}–${fmt(start + durationMin)} every week, as plan v${next.version} from today.`];
-  const elsewhere = week.days.filter((d) => d.date !== date).flatMap((d) => d.blocks.filter((b) => b.key === key && b.start !== start).map((b) => `${d.day} ${fmt(b.start)}`));
-  if (elsewhere.length) notes.push(`Something stands in the way on some days, so it lands at ${elsewhere.join(", ")}.`);
+  const exceptions: string[] = [];
+  const project = (d: string) => {
+    const base = proposed.base(d);
+    const prior = applyDayChange(original.base(d), all[d]);
+    let change: DayChange | null = all[d] ?? null;
+    if (change?.moved?.[key]) {
+      const { [key]: _oldTime, ...moved } = change.moved;
+      change = { ...change, moved };
+    }
+    const keep = focus?.date === d ? [focus.key] : [];
+    const raw = applyDayChange(base, change);
+    if (d === today) {
+      // A new template must not rewrite this morning, or move today's remaining work into the past.
+      const stay = prior.blocks.filter((b) => b.source === "block" && (b.start <= nowMin || marks[d]?.[b.key] || keep.includes(b.key) || (b.key === key && start <= nowMin)));
+      const fixed = new Set(stay.map((b) => b.key));
+      keep.push(...fixed);
+      // Moving a morning block later can pull *other* work back into that newly free hour.
+      // Keep its previous slot as the starting point for refitting; never invent work in the past.
+      const remaining = raw.blocks.flatMap((b) => {
+        if (fixed.has(b.key)) return [];
+        if (b.source !== "block" || b.start > nowMin) return [b];
+        return prior.blocks.filter((old) => old.key === b.key);
+      });
+      change = diffChange(base, [...remaining, ...stay], at, change);
+    }
+    const fitted = refitDay({ base, day: applyDayChange(base, change), change: change ?? undefined, from: d === today ? nowMin : 0, specs: blocks, keep, marks: marks[d], at });
+    const final = fitted.day.blocks.find((b) => b.key === key);
+    if (base.blocks.some((b) => b.key === key) && (!final || final.start !== start || final.end !== start + durationMin)) {
+      const actual = final ? `${fmt(final.start)}–${fmt(final.end)}` : "not scheduled";
+      exceptions.push(`${nice(d, today)}: ${actual}`);
+    }
+    return previewDay(prior, fitted.day, fitted.change, fitted.day.warnings.filter((w) => !prior.warnings.includes(w)));
+  };
+  const selected = project(date);
+  const others = new Set([today, ...week.days.map((d) => d.date), ...Object.keys(all)]);
+  for (const d of [...others].sort()) {
+    if (d < today || d === date) continue;
+    const p = project(d);
+    if (!sameChange(p.change, all[d])) {
+      also[d] = p.change;
+      const old = all[d]?.moved?.[key];
+      if (old && p.effects.some((e) => e.key === key)) notes.push(`${nice(d, today)}: replaces the one-day time for ${spec.title} (${fmt(old.start)}–${fmt(old.end)}).`);
+    }
+    for (const e of p.effects) if (e.key !== key && e.kind === "letgo") notes.push(`${nice(d, today)}: ${e.title} no longer fits.`);
+  }
+  if (exceptions.length) notes.push(`Exceptions for ${spec.title} — ${exceptions.join("; ")}.`);
   for (const u of week.unplaced) {
     const before = was.unplaced.find((x) => x.blockId === u.blockId);
     if (!before || before.placed > u.placed) notes.push(`${u.title} no longer fits every time: ${u.placed} of ${u.wanted} a week.`);
   }
-  return { label: `${spec.title} at ${fmt(start)} every week`, days: [{ date, change: i.base === i.day ? null : (getDayChanges()[date] ?? null), day, effects: now ? [{ key, title: spec.title, core: !!spec.core, kind: "moved", from: { start: now.start, end: now.end }, to: { start, end: start + durationMin } }] : [], warnings: [] }], notes, plan: next };
+  return { label: `${spec.title} at ${fmt(start)} every week`, days: [selected], notes, plan: next, also };
+}
+
+function sameChange(a?: DayChange | null, b?: DayChange | null) {
+  return JSON.stringify({ ...a, at: "" }) === JSON.stringify({ ...b, at: "" });
+}
+
+/** Don't commit a different result if the clock, a mark or an appointment changed during confirmation. */
+export function previewId(p: PlannedChange): string {
+  const days = p.days.map(({ date, day, warnings, effects }) => ({ date, day, warnings, effects }));
+  const also = Object.entries(p.also ?? {}).map(([d, c]) => [d, { ...c, at: "" }]);
+  // New appointment ids are random on each dry run. Existing ids and all visible fields still count.
+  const fresh = new Set(days.flatMap((d) => d.effects.filter((e) => e.kind === "added" && e.key.startsWith(ONCE_PREFIX)).map((e) => e.key)));
+  const body = JSON.stringify([p.label, days, p.notes, also], (k, v) => (k === "key" && fresh.has(v) ? ONCE_PREFIX : v));
+  return createHash("sha256").update(body).digest("hex");
 }
 
 /** Do it, and remember what was there. */
-export function applyChange(a: DayAction): PlannedChange & { undo: UndoEntry } {
+export function applyChange(a: DayAction, expected?: string): PlannedChange & { undo: UndoEntry } {
   const p = planChange(a);
+  if (expected && previewId(p) !== expected) throw new DayChangeError("The schedule changed. Check the updated preview before applying it.");
   const all = getDayChanges();
   const before: Record<string, DayChange | null> = {};
   const put = (date: string, change: DayChange | null) => {
@@ -204,30 +291,9 @@ export function applyChange(a: DayAction): PlannedChange & { undo: UndoEntry } {
     if (change) all[date] = change;
     else delete all[date];
   };
-  if (p.plan && a.do === "move") {
-    const { today, nowMin } = clock();
-    const old = input(today);
-    // That block's one-day times from today on would hide its new weekly time.
-    for (const [date, c] of Object.entries(all)) {
-      if (date < today || !c.moved?.[a.key]) continue;
-      const { [a.key]: _gone, ...moved } = c.moved;
-      put(date, { ...c, moved });
-    }
-    savePlans([...getPlans(), p.plan]);
-    // Today so far stays as it was: what has started, is marked or is being focused on, and the block
-    // itself when its new time has already passed today.
-    const base = scheduleDay(today).base;
-    const stays = (b: ScheduledBlock) => b.start <= nowMin || !!old.marks?.[b.key] || !!old.keep?.includes(b.key) || (b.key === a.key && a.start <= nowMin);
-    const kept = new Map(old.day.blocks.filter((b) => b.source === "block" && stays(b)).map((b) => [b.key, b]));
-    const day = applyDayChange(base, all[today]);
-    const blocks = [...day.blocks.filter((b) => !kept.has(b.key)), ...kept.values()];
-    put(today, diffChange(base, blocks, old.at, all[today]));
-    saveDayChanges(all);
-    refitDays(all, put);
-  } else {
-    for (const d of p.days) put(d.date, d.change);
-    for (const [date, c] of Object.entries(p.also ?? {})) put(date, c);
-  }
+  for (const d of p.days) put(d.date, d.change);
+  for (const [date, c] of Object.entries(p.also ?? {})) put(date, c);
+  if (p.plan) savePlans([...getPlans(), p.plan]);
   saveDayChanges(all);
   const undo = remember({ label: p.label, days: before, ...(p.plan ? { planVersion: p.plan.version } : {}) });
   return { ...p, undo };
@@ -240,8 +306,7 @@ function refitDays(all: Record<string, DayChange>, put: (date: string, change: D
   for (const date of Object.keys(all).filter((d) => d >= today).sort()) {
     const i = input(date);
     const change = refitDay(i).change;
-    const same = (c?: DayChange | null) => JSON.stringify({ ...c, at: "" });
-    if (same(change) !== same(i.change)) put(date, change);
+    if (!sameChange(change, i.change)) put(date, change);
   }
 }
 

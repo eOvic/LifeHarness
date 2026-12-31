@@ -191,7 +191,7 @@ export function effectText(e: Effect): string {
   const t = (s: Span) => `${fmt(s.start)}–${fmt(s.end)}`;
   switch (e.kind) {
     case "letgo":
-      return `${e.title}: let go today`;
+      return `${e.title}: let go`;
     case "added":
       return `${e.title}: ${t(e.to!)}`;
     case "back":
@@ -205,15 +205,19 @@ export function effectText(e: Effect): string {
 
 function finish(i: DayInput, blocks: ScheduledBlock[], warnings: string[] = []): DayPreview {
   const change = diffChange(i.base, blocks, i.at, i.change);
-  const day = applyDayChange(i.base, change);
-  const before = new Map(i.day.blocks.filter(editable).map((b) => [b.key, b]));
+  return previewDay(i.day, applyDayChange(i.base, change), change, warnings);
+}
+
+/** Compare the actual schedules, including when the plan underneath a day is changing. */
+export function previewDay(previous: DaySchedule, day: DaySchedule, change: DayChange | null, warnings: string[] = []): DayPreview {
+  const before = new Map(previous.blocks.filter(editable).map((b) => [b.key, b]));
   const effects: Effect[] = [];
   for (const b of day.blocks.filter(editable)) {
     const was = before.get(b.key);
     before.delete(b.key);
     const to = { start: b.start, end: b.end };
     const e = { key: b.key, title: b.title, core: b.core, to };
-    if (!was) effects.push({ ...e, kind: i.base.blocks.some((x) => x.key === b.key) ? "back" : "added" });
+    if (!was) effects.push({ ...e, kind: previous.letGo?.some((x) => x.key === b.key) ? "back" : "added" });
     else {
       const from = { start: was.start, end: was.end };
       const d = len(b) - len(was);
@@ -222,7 +226,7 @@ function finish(i: DayInput, blocks: ScheduledBlock[], warnings: string[] = []):
   }
   for (const b of before.values()) effects.push({ key: b.key, title: b.title, core: b.core, kind: "letgo", from: { start: b.start, end: b.end } });
   effects.sort((a, b) => (a.to ?? a.from)!.start - (b.to ?? b.from)!.start);
-  return { date: i.base.date, change, day, effects, warnings };
+  return { date: day.date, change, day, effects, warnings };
 }
 
 const bedOf = (d: DaySchedule) => Math.min(d.bed, 1440);
@@ -259,6 +263,7 @@ function mustBeOpen(i: DayInput, key: string): ScheduledBlock {
   const b = i.day.blocks.find((x) => x.key === key);
   if (!b) throw new DayChangeError("That isn't on this day.");
   if (!editable(b)) throw new DayChangeError(`${b.title} can't be moved: ${b.source === "prayer" ? "it follows the prayer times" : "it follows your sleep or a commitment"}.`);
+  if (i.keep?.includes(key)) throw new DayChangeError(`Finish focusing on ${b.title} before changing it.`);
   if (i.marks?.[key]) throw new DayChangeError(`${b.title} is already marked. Clear its mark first.`);
   return b;
 }

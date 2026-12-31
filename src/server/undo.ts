@@ -3,9 +3,11 @@
 // tomorrow, life has moved on around them. A new plan, a fresh start or new facts about the person's
 // life clear it, because the days it would restore belong to what was before.
 import { randomUUID } from "node:crypto";
+import { applyDayChange } from "../core/day-changes";
 import { nowIn } from "../core/time";
 import type { Deadline, DayChange, Mark, Task } from "../core/types";
-import { clock } from "./schedule";
+import { getFocus } from "./focus";
+import { clock, dayBuilder } from "./schedule";
 import { getDayChanges, getPlans, getProfile, getTracking, readJson, saveDayChanges, savePlans, saveProfile, saveTracking, writeJson } from "./store";
 
 const FILE = "undo.json";
@@ -30,10 +32,38 @@ export interface UndoEntry {
 }
 
 const list = () => readJson<UndoEntry[]>(FILE, []);
+/** A move may have been marked or focused on since it was made. Rewinding only its date would
+ *  leave the mark without a block, or detach a timer. Check both ends before touching either. */
+function canRestoreDays(e: UndoEntry, today: string): boolean {
+  if (!e.days) return true;
+  const plans = getPlans();
+  if (e.planVersion && plans.at(-1)?.version !== e.planVersion) return false;
+  const focus = getFocus();
+  const tracking = getTracking();
+  const changes = getDayChanges();
+  const profile = getProfile();
+  const current = dayBuilder(profile, plans);
+  const restored = e.planVersion ? dayBuilder(profile, plans.slice(0, -1)) : current;
+  const dates = new Set(Object.keys(e.days));
+  if (e.planVersion) dates.add(today);
+  for (const date of dates) {
+    const protectedKeys = new Set(Object.keys(tracking[date] ?? {}));
+    if (focus?.date === date) protectedKeys.add(focus.key);
+    if (!protectedKeys.size) continue;
+    const before = applyDayChange(current.base(date), changes[date]);
+    const after = applyDayChange(restored.base(date), date in e.days ? e.days[date] : changes[date]);
+    for (const b of before.blocks) {
+      if (!protectedKeys.has(b.key)) continue;
+      if (!after.blocks.some((x) => x.key === b.key && x.start === b.start && x.end === b.end)) return false;
+    }
+  }
+  return true;
+}
+
 export function lastUndo(): UndoEntry | null {
   const e = list().at(-1);
   const { tz, today } = clock();
-  return e && nowIn(tz, new Date(e.at)).date === today ? e : null;
+  return e && nowIn(tz, new Date(e.at)).date === today && canRestoreDays(e, today) ? e : null;
 }
 export const clearUndo = () => writeJson(FILE, []);
 

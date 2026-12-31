@@ -42,9 +42,9 @@ function snapshotOn(plan: Plan | null, date: string, tz: string, live: ProfileSn
 }
 
 /** Builds days one by one, each from its own plan version (built weeks are kept for reuse). */
-function dayBuilder(profile: Profile) {
+export function dayBuilder(profile: Profile, versions: Plan[] = getPlans()) {
   const { tz, today } = clock(profile);
-  const plans = getPlans().filter((p) => p.adoptedAt);
+  const plans = versions.filter((p) => p.adoptedAt);
   const live = snapshotOf(profile);
   const weeks = new Map<ProfileSnapshot, Map<string, WeekSchedule>>();
   const nothing = new Map<string, WeekSchedule>();
@@ -120,6 +120,13 @@ function sameFacts(a: unknown, b: unknown): boolean {
   return [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => sameFacts(x[k], y[k]));
 }
 
+/** Recurrence spacing is relative to the week in which the plan was designed. A display preference
+ *  must not re-anchor timesPerWeek when a fact changes or a single activity is pinned. */
+export function continuingSnapshot(profile: Profile, plan: Plan): ProfileSnapshot {
+  const live = snapshotOf(profile);
+  return plan.snapshot ? { ...live, weekStart: plan.snapshot.weekStart } : live;
+}
+
 /** After a change to the life map: if it changes where the plan's blocks go (city, time zone, sleep,
  *  fixed commitments, energy, prayer settings), the plan in force follows from today on. Days before
  *  today keep what they had. Returns true when the plan was updated. */
@@ -129,7 +136,7 @@ export function followProfile(now = new Date()): boolean {
   const plan = plans.filter((p) => p.adoptedAt).at(-1);
   if (!plan?.snapshot) return false;
   const updates = plan.updates ?? [];
-  const live = snapshotOf(profile);
+  const live = continuingSnapshot(profile, plan);
   if (sameFacts(updates.at(-1)?.snapshot ?? plan.snapshot, live)) return false;
   const { tz } = clock(profile);
   const today = nowIn(tz, now).date;

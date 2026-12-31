@@ -13,15 +13,16 @@ import { fmt, fmtDuration, isHM, toMin } from "@/src/core/time";
 import { ONCE_PREFIX, type BlockSpec, type DaySchedule, type ScheduledBlock } from "@/src/core/types";
 
 interface Preview {
+  previewId: string;
   label: string;
   days: DayPreview[];
   notes: string[];
 }
 
 /** Apply an action and say so, with Undo. Returns the error to show, or null. */
-export async function applyDay(action: DayAction): Promise<string | null> {
+export async function applyDay(action: DayAction, previewId?: string): Promise<string | null> {
   try {
-    const r = await postJson<{ label: string; undo: { id: string } | null }>("/api/day", { action, apply: true });
+    const r = await postJson<{ label: string; undo: { id: string } | null }>("/api/day", { action, apply: true, previewId });
     announce(r.label, r.undo?.id);
     return null;
   } catch (e) {
@@ -33,6 +34,11 @@ export async function applyDay(action: DayAction): Promise<string | null> {
 function usePreview(action: DayAction | null) {
   const [state, setState] = useState<{ for: string; preview?: Preview; error?: string } | null>(null);
   const key = action ? JSON.stringify(action) : "";
+  const [revision, setRevision] = useState(0);
+  const refresh = () => {
+    setState(null);
+    setRevision((n) => n + 1);
+  };
   useEffect(() => {
     if (!key) return;
     let live = true;
@@ -45,9 +51,9 @@ function usePreview(action: DayAction | null) {
       live = false;
       clearTimeout(t);
     };
-  }, [key]);
+  }, [key, revision]);
   const fresh = state?.for === key ? state : null;
-  return { preview: fresh?.preview, error: fresh?.error, loading: !!key && !fresh };
+  return { preview: fresh?.preview, error: fresh?.error, loading: !!key && !fresh, refresh };
 }
 
 const span = (s: { start: number; end: number }) => `${fmt(s.start)}–${fmt(s.end)}`;
@@ -92,7 +98,7 @@ export function RescueDialog({ onClose, nowMin }: { onClose: () => void; nowMin:
   const [energy, setEnergy] = useState<Energy>("normal");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const { preview, error } = usePreview({ do: "rescue", energy });
+  const { preview, error, refresh } = usePreview({ do: "rescue", energy });
   const p = preview?.days[0];
   const moved = new Map(p?.effects.map((e) => [e.key, e]));
   const ahead = p?.day.blocks.filter((b) => b.source !== "sleep" && !b.overlay && b.end > nowMin && !b.key.startsWith("travel:")) ?? [];
@@ -101,8 +107,9 @@ export function RescueDialog({ onClose, nowMin }: { onClose: () => void; nowMin:
   const bed = p ? Math.min(p.day.bed, 1440) : 0;
   const go = async () => {
     setBusy(true);
-    const e = await applyDay({ do: "rescue", energy });
+    const e = await applyDay({ do: "rescue", energy }, preview?.previewId);
     if (e) {
+      refresh();
       setErr(e);
       setBusy(false);
     } else onClose();
@@ -199,10 +206,11 @@ export function BlockEditor({ date, today, block, spec, marked, onDone }: { date
   const differs = s != null && (s !== block.start || dur !== len || day !== date);
   const action: DayAction | null =
     s != null && (differs || every) && !marked ? { do: "move", date, key: block.key, start: s, end: Math.min(1440, s + dur), ...(day !== date ? { toDate: day } : every ? { every: true } : {}) } : null;
-  const { preview, error, loading } = usePreview(action);
+  const { preview, error, loading, refresh } = usePreview(action);
   const run = async (a: DayAction) => {
     setBusy(true);
-    const e = await applyDay(a);
+    const e = await applyDay(a, a === action ? preview?.previewId : undefined);
+    if (e) refresh();
     setBusy(false);
     setErr(e);
     if (!e) onDone?.();
@@ -290,15 +298,22 @@ export function MoveDialog({ from, block, to, spec, onClose }: { from: string; b
   const canEvery = !!spec && to.date === from && !block.key.startsWith(ONCE_PREFIX);
   const [every, setEvery] = useState(false);
   const action: DayAction = every ? { ...base, every: true } as DayAction : base;
-  const { preview, error } = usePreview(action);
+  const { preview, error, refresh } = usePreview(action);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const dayName = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" });
   const go = async () => {
-    const e = await applyDay(action);
-    if (e) setErr(e);
-    else onClose();
+    if (!preview || busy) return;
+    setBusy(true);
+    const e = await applyDay(action, preview.previewId);
+    if (e) {
+      refresh();
+      setErr(e);
+      setBusy(false);
+    } else onClose();
   };
   const others = preview?.days.flatMap((d) => d.effects.filter((e) => e.key !== block.key)) ?? [];
+  const actual = preview?.days.find((d) => d.date === to.date)?.day.blocks.find((b) => b.key === block.key);
   return (
     <Dialog title={block.title} onClose={onClose} width={480} data-lh="move-dialog">
       <p className="lh-mono flex flex-wrap items-center gap-2 text-[13px] text-ink">
@@ -306,7 +321,7 @@ export function MoveDialog({ from, block, to, spec, onClose }: { from: string; b
           {dayName(from)} {span(block)}
         </span>
         <ArrowRight className="h-3.5 w-3.5 text-muted" />
-        {dayName(to.date)} {span(to)}
+        {dayName(to.date)} {preview && !actual ? "not scheduled" : span(actual ?? to)}
       </p>
       {canEvery && (
         <Segmented
@@ -336,7 +351,7 @@ export function MoveDialog({ from, block, to, spec, onClose }: { from: string; b
         <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
-        <Button variant="accent" onClick={go} disabled={!preview} data-lh="move-apply" data-autofocus>
+        <Button variant="accent" onClick={go} disabled={busy || !preview} data-lh="move-apply" data-autofocus>
           {resized ? "Change it" : "Move it"}
           {every ? " every week" : ""}
         </Button>
