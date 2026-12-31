@@ -173,16 +173,16 @@ Mark each block as you go:
 - **Catch up:** when blocks from the last 7 days ended without a mark, Today says so. Click **Catch up →** for one sheet listing them all: tap ✓ ½ ✗ on each, or **All ✓** for a whole day. The evening check-in opens it too. After a break, **Let them go** stops it asking about everything that has ended so far (those blocks stay unmarked in your history). After **Start fresh** it only asks about blocks from then on.
 - **Be honest:** truthful marks are what the weekly review learns from.
 
-**When the day doesn't go as planned.** These change one day only: your plan stays as it is, and **Undo** takes back what you changed today, one step at a time.
+**When the day doesn't go as planned.** These change one day only: your plan stays as it is, and **Undo** takes back what you changed today, one step at a time. It won't move or remove a block you've since marked or started focusing on. If the schedule changes while you're looking at a preview, check the refreshed result before confirming.
 - **Rescue my day** plans what's left of today. What you missed gets a new time, the most important first. When it doesn't all fit, everything gets shorter before anything is let go, and part of your time stays free. Choose your energy (low, normal, high) and look at the result before you use it.
 - **Lighter day** and **Fuller day** switch the blocks still to come to their small or long version. The small version is half, unless you agreed on another one with the coach.
 - **Adjust** (on the Now card, or the sliders icon on any block) moves a block, changes its length, or lets it go for the day. Other blocks make room; prayers, commitments and anything you've marked never move by themselves.
 - **A block you let go isn't a skip.** The review counts it apart.
 - **Back to the plan** restores the plan's own times and lengths for that day. What you added (an appointment, a block from another day) stays, and so does anything you've marked.
 
-**Say it instead.** Press **Ctrl+K** (**⌘K** on a Mac), or click **Change something…** in the sidebar, and type what should change: *"dentist tomorrow at 15:00"*, *"move reading after Asr"*, *"no coding today"*, *"pause reading until Sunday"*, *"essay due Friday"*, *"I read 20 pages"*, *"what should I do now?"* You see what it would do, and **Enter** does it. LifeHarness reads these itself, without an AI. When it doesn't understand, you can choose to ask the AI you connected, or start a session with the coach. For now it understands English.
+**Say it instead.** Press **Ctrl+K** (**⌘K** on a Mac), or click **Change something…** in the sidebar, and type what should change: *"dentist tomorrow at 15:00"*, *"move reading after Asr"*, *"no coding today"*, *"pause reading until Sunday"*, *"essay due Friday"*, *"I read 20 pages"*, *"what should I do now?"* Check the dates and times in the preview. **Enter** in the text box confirms a local suggestion; it never calls an AI. When LifeHarness doesn't understand, click **Ask the AI** (or Tab to it and press Enter) for a suggestion, or start a session with the coach. You still decide whether to apply the suggestion. For now it understands English.
 
-**Count your progress.** A ✓ says you showed up; a number says how far you got. Click **Track a number for a goal** and give a goal something to count (10 pages, 20 km). Log each day's amount on Today, and you see the total and whether you're on pace. Goals above it that count the same thing add it up too.
+**Count your progress.** A ✓ says you showed up; a number says how far you got. Click **Track a number for a goal** and give a goal something to count (10 pages, 20 km). Log each day's amount on Today, and you see the total and whether you're on pace. Goals above it that count the same thing add it up too. Once you log a number, the unit stays fixed so 30 minutes can't become 30 hours. You can change the target or start a separate goal with a different unit.
 
 **Focus timer.** On the **Now** card, **▶ Start focus** runs a countdown to the end of the block under way. **Stop** asks how it went, with the likely answer highlighted from how much of the block you focused (most of it ✓, a good part ½, little ✗). **+5 min** gives you a little longer, and **End without marking** just stops it. If its block is over, the timer gets a card of its own at the top of Today. When the time is up, LifeHarness asks the same question. It's a start signal for the blocks you chose yourself, which are the easiest to let slide, and it marks the block in the same step.
 
@@ -232,9 +232,9 @@ To connect, you register your own free Google client once (about 10 minutes). Go
 
 ### 5. Every week: the review
 
-**Review** shows how the week went. Until you've marked something this week, it opens on last week. The arrows go to any other week, and the coach reviews the week you're looking at.
+**Review** shows how the week went. Until you've marked something this week, it opens on last week. The arrows go to any other week, and the coach reviews the week you're looking at. Both show goal totals and pace through the last day of that week (today for a week in progress). Later logs don't count towards earlier weeks.
 - **What held and what didn't,** with counts.
-- **What we've learned about you:** patterns over up to 8 weeks, such as "Reading before 06:00: done 0 of 9; at other times 14 of 20". They only appear when chance is a very unlikely explanation, so expect none in the first weeks. They're counts, not causes.
+- **What we've learned about you:** patterns over up to 8 weeks, such as "Reading before 06:00: done 0 of 9; at other times 14 of 20". They only appear when chance is a very unlikely explanation, so expect none in the first weeks. They're counts, not causes. For missed time with family or friends, the first question is what would help you protect that time.
 - **One change to test next week.**
 - **Your numbers:** the week score and core score (your must-do blocks), how much of the week you marked, what you let go, your progress, results by day and by block, streaks and daily tasks.
 
@@ -324,7 +324,7 @@ The sidebar hides itself in narrow windows; **Ctrl+B** brings it back, and LifeH
 
 **What leaves it:**
 - **The coach:** when you talk to the coach, the conversation, your life map, your plan and a summary of what you tracked (the week's report in a review, patterns in your marks, the numbers you logged) go to the AI provider you chose. To read exactly what it would get now, click **Settings → Data & privacy → See what the AI receives**.
-- **The command bar:** what you type goes to that provider only when LifeHarness can't work it out itself and you choose to ask the AI. The next two weeks of your schedule and the goals you measure go with it.
+- **The command bar:** what you type goes to that provider only when LifeHarness can't work it out itself and you choose to ask the AI. The current date and time, the next 14 days of your schedule, and measured goal names, IDs and units go with it.
 - **Prayer times:** the city you type is looked up once on OpenStreetMap, and coordinates are kept to about 1 km.
 - **Google Calendar, only if you connect it:** for the next 14 days, your blocks and the appointments you add to a day (title, time, note and if-then plan), your deadlines (title, date, time and note) and, with prayer reminders on, prayer times go to the "LifeHarness" calendar in your Google account. The client secret and Google's tokens are stored in `google-calendar.json` beside `auth.json`, readable only by you, and never shown in the app.
 

@@ -91,7 +91,7 @@ This is the deterministic core: the LLM proposes block *specs*, and code places 
 
 For a past date, the version in force on that date is used; future dates use the latest version. Adopting a new plan therefore never rewrites earlier days or how they were tracked.
 
-A day depends only on its date and its plan version, never on which week the page shows: each version is built on its own calendar weeks (`dayBuilder` in `src/server/schedule.ts`), so changing the first day of the week moves nothing.
+A day depends only on its date and its plan version, never on which week the page shows: each version is built on its own calendar weeks (`dayBuilder` in `src/server/schedule.ts`), so changing the first day of the week moves nothing. `continuingSnapshot` preserves the original recurrence week for `timesPerWeek` across profile updates and edits to individual weekly blocks.
 
 **The plan follows facts.** When the life map changes in a way that moves blocks (city, time zone, sleep, commitments, energy, prayer settings), `followProfile()` adds a dated update to the plan in force. It applies from that day on; there's no new version and no re-plan.
 
@@ -100,17 +100,19 @@ A day depends only on its date and its plan version, never on which week the pag
 ## Changing one day
 
 `src/core/day-changes.ts` (pure) and `src/server/day-changes.ts` change single days without touching the plan. `day-changes.json` holds what differs from the plan per date: moved, let go, added.
-- **Every change is a preview first** (`planChange`): the new day, the blocks that make room, and what doesn't fit. `applyChange` saves it and remembers what was there (`undo.json`, the last 20). Undo only reaches back to the start of today, and a new plan or a changed fact clears it: later changes are never undone by accident.
+- **Every change is a preview first** (`planChange`): the new day, the blocks that make room, and what doesn't fit. `applyChange` saves it and remembers what was there (`undo.json`, the last 20). Where a preview is shown, confirmation includes a fingerprint of its effects. The server recomputes the preview and rejects a different result. Undo only reaches back to the start of today, and a new plan or a changed fact clears it. `canRestoreDays` checks every affected date for marks and active focus before undoing either end of a transfer.
 - **What never moves by itself:** sleep, prayers, commitments, appointments, and anything marked or being focused on. The plan's own blocks make room for each other: nearest free time, then their small version (`minMin`), then let go.
 - **Rescue my day** (`rescueDay`) takes every open block, most important first, and tries full length, three quarters, half, then the small versions, until they all fit in 50–90% of the free time left (by energy). Only then does it let the least important go.
-- **Every week:** the same move can become a new plan version, with the block's `at` set to the time the person chose. The scheduler places those first, within 90 minutes of that time when something is in the way.
-- **A block moved to another day** is remembered on both (`away`, `from`), so it can come home and is never on neither.
+- **Every week:** the same move can become a new plan version, with the block's `at` set to the time the person chose. The scheduler places those first, within 90 minutes of that time when something is in the way. The preview projects the version onto the real dates, refitting around one-off appointments and preserving work already started today. The planner checks new pins against explicit user input, and rechecks inherited pins before adoption.
+- **A block moved to another day** is remembered on both (`away`, `from`). Returning several blocks from one destination stages the removals together.
 - **When the plan or a commitment changes,** changed days are fitted again (`refitDay`), so nothing is double-booked.
 - **A new plan or a fresh start** drops one-day moves from today on and keeps appointments.
 
 ## The command bar
 
-Ctrl+K (⌘K) turns a phrase into a change. `src/core/command.ts` is a small grammar for everyday phrases: no AI, no network, tested as a table. When it doesn't know the words, the person can choose to ask the AI: one short call without tools (`askAi` in `src/server/command.ts`) that returns the same commands as JSON. `checkCommand` rebuilds every field of either kind, and nothing happens until the person confirms.
+Ctrl+K (⌘K) turns a phrase into a change. `src/core/command.ts` is a small grammar for everyday phrases: no AI, no network, tested as a table. When it doesn't know the words, the person can choose to ask the AI: one short call without tools (`askAi` in `src/server/command.ts`) that returns the same commands as JSON. Enter in the text box cannot initiate the AI call. Activating the AI button sends the request, date and time, 14 days of schedule and measured goals (names, IDs and units). `checkCommand` validates both kinds of proposals. AI suggestions also have to respect the time and scope the user supplied. Using a suggestion requires a separate confirmation.
+
+The fictional `/demo` omits the command bar, sidebar, global shortcuts and Undo UI. Its marks and Rescue actions live only in React state.
 
 ## Storage
 
@@ -126,6 +128,8 @@ Everything is plain JSON under `LIFEHARNESS_DATA_DIR` (default `./data`):
 | `focus.json` | The focus session, if one is open |
 | `chats/*.json` | Native Pi messages, the open question, answers, the latest proposal, usage |
 | `settings.json` | The chosen model and reasoning level |
+
+`loggedGoalIds` locks a goal's unit while its own amounts exist, including legacy marks, and reserves IDs of removed goals with retained logs. Review and the coach use the same `reviewPeriod` for weekly and cumulative totals and pace; ordinary day editing does not redefine the reporting cutoff.
 
 Writes go to a temp file and are then renamed into place. One server process should own a data directory.
 

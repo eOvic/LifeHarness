@@ -43,7 +43,18 @@ try {
     await page.waitForURL(/\/demo/);
     await page.waitForLoadState("networkidle");
     await shot(page, "demo");
-    check(read(emptyData, "plans.json") == null && read(emptyData, "tracking.json") == null, "the demo writes nothing");
+    const realFiles = () => ["profile", "plans", "tracking", "day-changes", "undo"].map((n) => read(emptyData, `${n}.json`));
+    const beforeDemo = JSON.stringify(realFiles());
+    await page.keyboard.press("Control+k");
+    await page.keyboard.press("Control+b");
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("lh:command", { detail: "every day: drink water" })));
+    await page.getByRole("tab", { name: "Today, 14:30" }).click();
+    check(!(await el(page, "command").count()) && !(await page.getByText("Change something…").count()), "demo shortcuts and sidebar cannot reach the real command bar");
+    await el(page, "demo-rescue").getByRole("button", { name: /^Low/ }).click();
+    await el(page, "demo-rescue").getByRole("button", { name: "Use this day" }).click();
+    await page.locator('[aria-label^="Mark "] button').first().click();
+    await page.reload({ waitUntil: "networkidle" });
+    check(beforeDemo === JSON.stringify(realFiles()) && realFiles().every((x) => x == null), "demo rescue, marks and shortcuts write no real profile, plan or marks");
     await page.goto(`${emptyUrl}/start`, { waitUntil: "networkidle" });
     await el(page, "start-quick").first().click();
     await page.waitForTimeout(400);
@@ -136,9 +147,26 @@ try {
   await el(page, "command-input").fill("what should I do now?");
   await el(page, "command-answer").waitFor();
   check((await el(page, "command-answer").innerText()).length > 10, "“what should I do now?” answers");
+  let requests = 0;
+  await page.route("**/api/command", (r) => {
+    if (r.request().postDataJSON()?.ask !== true) return r.continue();
+    requests++;
+    return r.fulfill({ json: { choices: [], problem: "Intercepted locally by QA." } });
+  });
   await el(page, "command-input").fill("help me find a new job that suits me");
-  await el(page, "command-row").filter({ hasText: "Ask the AI" }).waitFor();
-  check(true, "what it doesn't know is offered to the AI, not sent");
+  const ask = el(page, "command-row").filter({ hasText: "Ask the AI" });
+  await ask.waitFor();
+  await ask.hover();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.waitForLoadState("networkidle");
+  check(requests === 0 && (await ask.innerText()).includes("measured goal"), "plain Enter cannot ask the AI; the button discloses goal data");
+  await page.keyboard.press("Tab");
+  check(await ask.evaluate((b) => b === document.activeElement), "the AI button can be selected explicitly by keyboard");
+  await page.keyboard.press("Enter");
+  await page.getByText("Intercepted locally by QA.").waitFor();
+  check(requests === 1, "explicit activation asks once (intercepted before the server)");
   await page.keyboard.press("Escape");
   check((await el(page, "command").count()) === 0, "Escape closes it");
 
@@ -185,11 +213,42 @@ try {
   await el(page, "block-editor").first().waitFor();
   await shot(page, "week-editor");
 
+  // A one-off appointment made in another tab after the weekly preview must invalidate it.
+  const weeklyPreview = () => page.waitForResponse((r) => {
+    if (!r.url().endsWith("/api/day") || r.request().method() !== "POST" || !r.ok()) return false;
+    const body = r.request().postDataJSON();
+    return body.action?.every && !body.apply;
+  });
+  const editor = el(page, "editor-apply").first();
+  const originalPreview = weeklyPreview();
+  await el(page, "editor-every").first().check();
+  await originalPreview;
+  const inserted = await page.evaluate(async ({ date, start }) => {
+    const r = await fetch("/api/day", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: { do: "add", title: "Appointment", date, start, end: start + 30 }, apply: true }) });
+    return r.ok;
+  }, { date: from.date, start: block.start });
+  check(inserted, "added a competing appointment while the weekly preview was open");
+  const refreshed = weeklyPreview();
+  await editor.click();
+  await page.getByText(/schedule changed.*updated preview/).first().waitFor();
+  const revised = (await (await refreshed).json()).days[0].day as W["days"][number];
+  const landing = revised.blocks.find((b) => b.key === block.key);
+  check(landing && landing.start >= block.start + 30 && (await el(page, "block-editor").first().innerText()).includes("Exceptions"), "stale confirmation stops and shows where the block actually lands", landing);
+  const saved = page.waitForResponse((r) => r.url().endsWith("/api/day") && r.request().method() === "POST" && r.request().postDataJSON()?.apply && r.ok());
+  await editor.click();
+  await saved;
+  const actual = (await week(first)).days.find((d) => d.date === from.date)!;
+  check(JSON.stringify(actual.blocks) === JSON.stringify(revised.blocks), "the saved week matches the refreshed preview, appointment included");
+
   // The review on screen is the one the coach gets.
   await page.goto(`${url}/review`, { waitUntil: "networkidle" });
   await shot(page, "review");
   await page.getByTitle("Previous week").click();
   await page.waitForTimeout(500);
+  const progress = el(page, "outcome-row").first().getByRole("progressbar");
+  check((await progress.getAttribute("aria-valuenow")) === "0", "last week's review excludes the 20 pages just logged today");
+  await el(page, "outcome-edit").first().click();
+  check(await el(page, "outcome-unit").first().evaluate((e) => (e as HTMLInputElement).readOnly), "the unit is locked even when reviewing a week without logs");
   let sent = "";
   await page.route("**/api/chats", (r) => (r.request().method() === "POST" ? ((sent = r.request().postData() ?? ""), r.fulfill({ status: 400, json: { error: "Stopped by the check." } })) : r.continue()));
   await page.getByRole("button", { name: "Review with the coach →" }).click();
