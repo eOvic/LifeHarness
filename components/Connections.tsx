@@ -290,6 +290,11 @@ export default function Connections({ compact = false, onChange, onConnected }: 
       {blocked.map((p) => (
         <p key={p.id} className="text-[13px] leading-relaxed text-muted">
           {p.signInBlocked}
+          {p.connected && p.via === "oauth" && (
+            <button type="button" onClick={() => disconnect(p)} className="ml-2 text-accent hover:underline">
+              Disconnect
+            </button>
+          )}
         </p>
       ))}
     </div>

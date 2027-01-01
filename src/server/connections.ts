@@ -11,22 +11,12 @@ import path from "node:path";
 import type { AuthEvent, AuthInteraction, AuthPrompt } from "@earendil-works/pi-ai";
 import { CLAUDE_CODE, claudeCodeStatus, type ClaudeCodeStatus } from "./claude-code";
 import { describeModelError, isAuthFailure, providerMessage } from "./errors";
-import { authFile, recommendedModel, resolveModel, runtime } from "./llm";
+import { authFile, connectedModels, recommendedModel, resolveModel, runtime } from "./llm";
 import { isWindows } from "./platform";
+import { SIGN_INS, signInOffered, whyNotOffered } from "./sign-ins";
 import { getSettings, saveSettings } from "./store";
 
 // ---- what we offer, and how it's presented -------------------------------------------------
-/** Sign-in labels. Featured ones are shown up front; the rest sit under "More sign-ins". */
-const SIGN_INS: Record<string, { label: string; blurb: string; rank: number; featured?: boolean }> = {
-  openai: { label: "ChatGPT", blurb: "Plus, Pro or Team plan", rank: 1, featured: true },
-  "github-copilot": { label: "GitHub Copilot", blurb: "free for verified students and teachers", rank: 2, featured: true },
-  xai: { label: "Grok", blurb: "SuperGrok or X Premium", rank: 3, featured: true },
-  openrouter: { label: "OpenRouter", blurb: "pay as you go, one account for every model", rank: 10 },
-  "openai-codex": { label: "ChatGPT via Codex", blurb: "uses your plan's Codex limits", rank: 11 },
-  "kimi-coding": { label: "Kimi Code", blurb: "Kimi subscription", rank: 12 },
-  meta: { label: "Meta AI", blurb: "Muse subscription", rank: 13 },
-  radius: { label: "Radius", blurb: "Earendil's AI gateway", rank: 14 },
-};
 /** API keys shown up front; the rest are under "Add a provider". */
 const KEYS: Record<string, { label: string; blurb: string; url: string; rank: number }> = {
   anthropic: { label: "Anthropic", blurb: "Claude", url: "https://console.anthropic.com/settings/keys", rank: 1 },
@@ -34,18 +24,13 @@ const KEYS: Record<string, { label: string; blurb: string; url: string; rank: nu
   google: { label: "Google Gemini", blurb: "has a free tier", url: "https://aistudio.google.com/apikey", rank: 3 },
   openrouter: { label: "OpenRouter", blurb: "one key for every model", url: "https://openrouter.ai/keys", rank: 4 },
 };
-/** Sign-in methods deliberately not offered. */
-export const BLOCKED_SIGN_IN: Record<string, string> = {
-  anthropic:
-    "Claude with your Pro or Max plan: use the Claude row under Subscriptions. It runs through Claude Code, Anthropic's own app, which you sign in to yourself; Anthropic doesn't allow other apps to handle Claude logins directly.",
-};
-
 export interface ProviderInfo {
   id: string;
   name: string;
   /** Only for the Claude-through-Claude-Code entry. */
   claudeCode?: ClaudeCodeStatus & { enabled: boolean };
   signIn?: { label: string; blurb?: string; subscription: boolean; featured: boolean; rank: number };
+  /** Why its sign-in isn't offered: for Claude, and for one still connected from when it was. */
   signInBlocked?: string;
   key?: { label: string; blurb?: string; url?: string; featured: boolean; rank: number };
   connected: boolean;
@@ -76,13 +61,13 @@ async function claudeCodeEntry(force = false): Promise<ProviderInfo> {
 export async function listProviders(): Promise<ProviderInfo[]> {
   const rt = await runtime();
   const stored = new Map((await rt.listCredentials()).map((c) => [c.providerId, c.type] as const));
-  const available = await rt.getAvailable();
+  const available = await connectedModels();
   const out: ProviderInfo[] = [await claudeCodeEntry()];
   for (const p of rt.getProviders()) {
     const status = rt.getProviderAuthStatus(p.id);
     const via = stored.get(p.id) ?? (status.configured ? (status.source === "environment" ? "environment" : "config") : undefined);
     const oauth = p.auth.oauth;
-    const blocked = BLOCKED_SIGN_IN[p.id];
+    const offered = signInOffered(p.id);
     const s = SIGN_INS[p.id];
     const k = KEYS[p.id];
     const info: ProviderInfo = {
@@ -93,7 +78,7 @@ export async function listProviders(): Promise<ProviderInfo[]> {
       source: via === "environment" || via === "config" ? status.label : undefined,
       models: available.filter((m) => m.provider === p.id).length,
     };
-    if (oauth && !blocked) {
+    if (oauth && offered) {
       info.signIn = {
         label: s?.label ?? p.name,
         blurb: s?.blurb ?? (oauth.loginLabel || undefined),
@@ -102,7 +87,7 @@ export async function listProviders(): Promise<ProviderInfo[]> {
         rank: s?.rank ?? 99,
       };
     }
-    if (oauth && blocked) info.signInBlocked = blocked;
+    if (oauth && !offered && (p.id === "anthropic" || via === "oauth")) info.signInBlocked = whyNotOffered(p.id, p.name);
     if (p.auth.apiKey?.login) info.key = { label: k?.label ?? p.name, blurb: k?.blurb, url: k?.url, featured: !!k, rank: k?.rank ?? 99 };
     const rec = recommendedModel(p.id, available);
     if (rec) info.recommended = { ref: `${p.id}/${rec.id}`, name: rec.name };
@@ -264,7 +249,7 @@ async function testKey(provider: string, key: string, signal: AbortSignal): Prom
 /** After a connect: start using the new provider unless a model that still works was picked. */
 async function chooseModelAfterConnect(provider: string): Promise<{ model?: string; modelName?: string; keptModel?: string }> {
   const rt = await runtime();
-  const available = await rt.getAvailable();
+  const available = await connectedModels();
   const s = getSettings();
   const picked = s.model && available.find((m) => `${m.provider}/${m.id}` === s.model);
   if (picked && picked.provider !== provider) return { keptModel: `${picked.name} (${rt.getProvider(picked.provider)?.name ?? picked.provider})` };
@@ -279,8 +264,8 @@ export async function runLogin(req: LoginRequest, emit: (e: LoginEvent) => void,
   const provider = rt.getProvider(req.provider);
   if (!provider) throw new LoginError("Unknown provider.");
   if (req.method === "oauth") {
-    if (BLOCKED_SIGN_IN[req.provider]) throw new LoginError(BLOCKED_SIGN_IN[req.provider]);
     if (!provider.auth.oauth) throw new LoginError(`${provider.name} has no sign-in; use an API key.`);
+    if (!signInOffered(req.provider)) throw new LoginError(whyNotOffered(req.provider, provider.name));
   } else if (!provider.auth.apiKey?.login) throw new LoginError(`${provider.name} can't be set up with a key from here.`);
 
   // One flow per provider at a time (sign-in callback ports are shared).

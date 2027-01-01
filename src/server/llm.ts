@@ -11,6 +11,7 @@ import type { Api, AssistantMessageEventStream, Context, Model, SimpleStreamOpti
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { authFile } from "./config-dir";
 import { CLAUDE_CODE, claudeCodeModels, claudeCodeStatus, claudeCodeStream } from "./claude-code";
+import { signInOffered } from "./sign-ins";
 import { getSettings } from "./store";
 
 export type StreamFn = (model: Model<Api>, context: Context, options?: SimpleStreamOptions) => AssistantMessageEventStream;
@@ -100,9 +101,16 @@ async function claudeCodeAvailable(): Promise<Model<Api>[]> {
   return (await claudeCodeStatus()).state === "ok" ? claudeCodeModels() : [];
 }
 
-async function allAvailable(): Promise<readonly Model<Api>[]> {
+/** The models of connected providers. A sign-in that isn't offered (any more) doesn't count, even if its
+ *  credential is still in the file. */
+export async function connectedModels(): Promise<Model<Api>[]> {
   const rt = await runtime();
-  return [...(await claudeCodeAvailable()), ...(await rt.getAvailable())];
+  const stray = new Set((await rt.listCredentials()).filter((c) => c.type === "oauth" && !signInOffered(c.providerId)).map((c) => c.providerId));
+  return (await rt.getAvailable()).filter((m) => !stray.has(m.provider));
+}
+
+async function allAvailable(): Promise<readonly Model<Api>[]> {
+  return [...(await claudeCodeAvailable()), ...(await connectedModels())];
 }
 
 const providerName = (rt: ModelRuntime, p: string) => (p === CLAUDE_CODE ? "Claude (via Claude Code)" : (rt.getProvider(p)?.name ?? p));
